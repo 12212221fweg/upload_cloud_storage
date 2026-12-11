@@ -134,40 +134,29 @@ jobs:
       #     echo "- Install dependencies: ${COST}s" >> $GITHUB_STEP_SUMMARY
 
       - name: 30-Download binaries
-        env:
-          GH_TOKEN: ${{ secrets.GH_PAT }}
         run: |
           STEP_START=$(date +%s)
           echo "▶️ START Download binaries"
 
-          if [ -z "$GH_TOKEN" ]; then
-            echo "❌ Error: GH_TOKEN is not set. Please add it to your repository secrets."
-            exit 1
-          fi
-
-          gh release download v1.0.5 \
-            --repo xuhongming251/save_network_disk \
-            --pattern "baidu-cli" \
-            --pattern "save-network-disk"
-          
-          echo "Files after download:"
-          ls -R
+          curl -fsSL -o baidupcs.zip \
+            https://github.com/qjfoidnh/BaiduPCS-Go/releases/download/v4.0.2/BaiduPCS-Go-v4.0.2-linux-amd64.zip
+          unzip -oq baidupcs.zip -d tools
+          chmod +x tools/BaiduPCS-Go-*/BaiduPCS-Go
+          ls -lh tools
 
           STEP_END=$(date +%s)
           COST=$((STEP_END-STEP_START))
           echo "⏱ Download binaries cost: ${COST}s"
           echo "- Download binaries: ${COST}s" >> $GITHUB_STEP_SUMMARY
-          
 
       - name: 40-Set permissions
         run: |
           STEP_START=$(date +%s)
           echo "▶️ START Set permissions"
 
-          chmod +x save-network-disk
-          if [ -f baidu-cli ]; then
-            chmod +x baidu-cli
-          fi
+          BIN=$(ls tools/BaiduPCS-Go-*/BaiduPCS-Go | head -n1)
+          chmod +x "$BIN"
+          "$BIN" --version || true
 
           STEP_END=$(date +%s)
           COST=$((STEP_END-STEP_START))
@@ -177,18 +166,64 @@ jobs:
       - name: 60-Download file
         id: download
         env:
-          COOKIE_BAIDU: ${{ vars.COOKIE_BAIDU || secrets.COOKIE_BAIDU || '' }}
+          INPUT_URL: ${{ inputs.url }}
+          INPUT_LOCAL: ${{ inputs.local_file }}
+          CIVITAI_TOKEN: ${{ secrets.CIVITAI_TOKEN || '' }}
         run: |
           STEP_START=$(date +%s)
           echo "▶️ START Download"
-          
-          echo "Files before execution:"
-          ls -lh
 
-          ./save-network-disk \
-            --url "${{ inputs.url }}" \
-            --local-file "${{ inputs.local_file }}" \
-            --only-download
+          URL="$INPUT_URL"
+          LOCAL="$INPUT_LOCAL"
+          NAME=""
+
+          case "$URL" in
+            *civitai.com/models/*)
+              MODEL_ID=$(echo "$URL" | sed -E 's#.*/models/([0-9]+).*#\1#')
+              VER_ID=$(echo "$URL" | sed -nE 's#.*modelVersionId=([0-9]+).*#\1#p')
+              JSON=$(curl -fsSL "https://civitai.com/api/v1/models/$MODEL_ID")
+              if [ -n "$VER_ID" ]; then
+                DL=$(echo "$JSON" | jq -r --arg v "$VER_ID" '.modelVersions[] | select((.id|tostring)==$v) | .files[0].downloadUrl' | head -n1)
+                NAME=$(echo "$JSON" | jq -r --arg v "$VER_ID" '.modelVersions[] | select((.id|tostring)==$v) | .files[0].name' | head -n1)
+              else
+                DL=$(echo "$JSON" | jq -r '.modelVersions[0].files[0].downloadUrl')
+                NAME=$(echo "$JSON" | jq -r '.modelVersions[0].files[0].name')
+              fi
+              ;;
+            *civitai.com/api/v1/model-versions/*)
+              VID=$(echo "$URL" | sed -E 's#.*model-versions/([0-9]+).*#\1#')
+              JSON=$(curl -fsSL "https://civitai.com/api/v1/model-versions/$VID")
+              DL=$(echo "$JSON" | jq -r '.files[0].downloadUrl')
+              NAME=$(echo "$JSON" | jq -r '.files[0].name')
+              ;;
+            *)
+              DL="$URL"
+              ;;
+          esac
+
+          if [ -z "$DL" ] || [ "$DL" = "null" ]; then
+            echo "❌ 无法解析下载地址: $URL"
+            exit 1
+          fi
+
+          if [ -z "$LOCAL" ] && [ -n "$NAME" ] && [ "$NAME" != "null" ]; then
+            LOCAL="$NAME"
+          fi
+          if [ -z "$LOCAL" ]; then
+            LOCAL="upload.bin"
+          fi
+          LOCAL=$(basename "$LOCAL")
+
+          AUTH=()
+          if [ -n "$CIVITAI_TOKEN" ] && [[ "$DL" == *civitai.com* ]]; then
+            AUTH=(-H "Authorization: Bearer $CIVITAI_TOKEN")
+          fi
+
+          echo "Downloading: $DL -> $LOCAL"
+          curl -fL --retry 3 --retry-delay 5 "${AUTH[@]}" -o "$LOCAL" "$DL"
+          ls -lh "$LOCAL"
+          echo "download_path=$PWD/$LOCAL" >> $GITHUB_OUTPUT
+          echo "file_name=$LOCAL" >> $GITHUB_OUTPUT
 
           STEP_END=$(date +%s)
           COST=$((STEP_END-STEP_START))
@@ -198,35 +233,52 @@ jobs:
       - name: 88-Upload to cloud
         id: upload
         env:
-          COOKIE: ${{ vars.COOKIE || secrets.COOKIE || '' }}
           COOKIE_BAIDU: ${{ vars.COOKIE_BAIDU || secrets.COOKIE_BAIDU || '' }}
-          TOKEN: ${{ vars.TOKEN || secrets.TOKEN || '' }}
           PDIR_FID: ${{ vars.PDIR_FID || secrets.PDIR_FID || '' }}
+          INPUT_REMOTE_DIR: ${{ inputs.remote_dir }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
           STEP_START=$(date +%s)
           echo "▶️ START Upload"
 
-          if [ "${{ inputs.channel }}" = "1" ]; then
-            SELECTED_COOKIE="${COOKIE_BAIDU}"
-          elif [ "${{ inputs.channel }}" = "2" ]; then
-            SELECTED_TOKEN="${TOKEN}"
-          else
-            SELECTED_COOKIE="${COOKIE}"
+          if [ "$CHANNEL" != "1" ]; then
+            echo "❌ 当前分支仅支持百度网盘 (channel=1)"
+            jq -n '{status:"failed", message:"channel not supported"}' > result.json
+            exit 1
+          fi
+          if [ -z "$COOKIE_BAIDU" ]; then
+            echo "❌ 缺少 COOKIE_BAIDU"
+            jq -n '{status:"failed", message:"missing cookie"}' > result.json
+            exit 1
           fi
 
-          [ -n "${{ inputs.cookie }}" ] && FINAL_COOKIE="${{ inputs.cookie }}" || FINAL_COOKIE="${SELECTED_COOKIE}"
-          [ -n "${{ inputs.token }}" ] && FINAL_TOKEN="${{ inputs.token }}" || FINAL_TOKEN="${SELECTED_TOKEN}"
+          BIN=$(ls tools/BaiduPCS-Go-*/BaiduPCS-Go | head -n1)
+          "$BIN" config set -appid=250528 >/dev/null 2>&1 || true
+          "$BIN" login -cookies="$COOKIE_BAIDU" >/dev/null 2>&1 || true
+          "$BIN" who || true
 
-          ./save-network-disk \
-            --cookie "${FINAL_COOKIE}" \
-            --token "${FINAL_TOKEN}" \
-            --url "${{ inputs.url }}" \
-            --local-file "${{ steps.download.outputs.download_path || inputs.local_file }}" \
-            --pdir-fid "${{ inputs.pdir_fid != '' && inputs.pdir_fid || env.PDIR_FID || '' }}" \
-            --remote-dir "${{ inputs.remote_dir }}" \
-            --channel "${{ inputs.channel }}" \
-            --trace-id "${{ inputs.trace_id }}" \
-            --no-download
+          FILE="${{ steps.download.outputs.download_path }}"
+          REMOTE="/C站转存/"
+          if [ -n "$INPUT_REMOTE_DIR" ]; then
+            REMOTE="$INPUT_REMOTE_DIR"
+            case "$REMOTE" in /*) ;; *) REMOTE="/$REMOTE" ;; esac
+            case "$REMOTE" in */) ;; *) REMOTE="$REMOTE/" ;; esac
+          fi
+
+          set +e
+          OUT=$("$BIN" upload "$FILE" "$REMOTE" 2>&1)
+          CODE=$?
+          set -e
+          echo "$OUT"
+
+          if [ $CODE -ne 0 ] || echo "$OUT" | grep -q "上传失败"; then
+            echo "❌ 上传失败"
+            jq -n --arg f "$(basename "$FILE")" '{status:"failed", message:"upload failed"}' > result.json
+            exit 1
+          fi
+
+          jq -n --arg f "$(basename "$FILE")" --arg p "$REMOTE" --arg fid "$PDIR_FID" \
+            '{status:"success", share_url:"", file_name:$f, remote_path:$p, pdir_fid:$fid}' > result.json
 
           STEP_END=$(date +%s)
           COST=$((STEP_END-STEP_START))
