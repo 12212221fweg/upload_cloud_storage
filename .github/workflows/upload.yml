@@ -301,7 +301,7 @@ jobs:
           fi
 
           jq -n --arg f "$(basename "$FILE")" --arg p "$REMOTE" --arg fid "$PDIR_FID" \
-            '{status:"success", share_url:"", file_name:$f, remote_path:$p, pdir_fid:$fid}' > result.json
+            '{status:"success", share_url:"https://pan.baidu.com/disk/main#/index?category=all&path=%2FC%E7%AB%99%E8%BD%AC%E5%AD%98", file_name:$f, remote_path:$p, pdir_fid:$fid}' > result.json
 
           STEP_END=$(date +%s)
           COST=$((STEP_END-STEP_START))
