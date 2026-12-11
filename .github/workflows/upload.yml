@@ -178,7 +178,7 @@ jobs:
           NAME=""
 
           case "$URL" in
-            *civitai.com/models/*)
+            *civitai*/models/*)
               MODEL_ID=$(echo "$URL" | sed -E 's#.*/models/([0-9]+).*#\1#')
               VER_ID=$(echo "$URL" | sed -nE 's#.*modelVersionId=([0-9]+).*#\1#p')
               JSON=$(curl -fsSL "https://civitai.com/api/v1/models/$MODEL_ID")
@@ -190,13 +190,13 @@ jobs:
                 NAME=$(echo "$JSON" | jq -r '.modelVersions[0].files[0].name')
               fi
               ;;
-            *civitai.com/api/v1/model-versions/*)
+            *civitai*/api/v1/model-versions/*)
               VID=$(echo "$URL" | sed -E 's#.*model-versions/([0-9]+).*#\1#')
               JSON=$(curl -fsSL "https://civitai.com/api/v1/model-versions/$VID")
               DL=$(echo "$JSON" | jq -r '.files[0].downloadUrl')
               NAME=$(echo "$JSON" | jq -r '.files[0].name')
               ;;
-            *api/download/models/*)
+            *civitai*/api/download/models/*)
               VID=$(echo "$URL" | sed -E 's#.*/api/download/models/([0-9]+).*#\1#')
               FILE_ID=$(echo "$URL" | sed -nE 's#.*fileId=([0-9]+).*#\1#p')
               JSON=$(curl -fsSL "https://civitai.com/api/v1/model-versions/$VID" || true)
@@ -238,6 +238,12 @@ jobs:
           echo "Downloading: $DL -> $LOCAL"
           curl -fL --retry 3 --retry-delay 5 "${AUTH[@]}" -o "$LOCAL" "$DL"
           ls -lh "$LOCAL"
+
+          SIZE=$(stat -c%s "$LOCAL")
+          if [ "$SIZE" -lt 1048576 ] && head -c 512 "$LOCAL" | grep -qiE "<html|<!doctype"; then
+            echo "❌ 下载到的是网页而不是文件，链接可能不是模型页: $URL"
+            exit 1
+          fi
           echo "download_path=$PWD/$LOCAL" >> $GITHUB_OUTPUT
           echo "file_name=$LOCAL" >> $GITHUB_OUTPUT
 
