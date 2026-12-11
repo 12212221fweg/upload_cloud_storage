@@ -177,11 +177,16 @@ jobs:
           LOCAL="$INPUT_LOCAL"
           NAME=""
 
+          AUTH=()
+          if [ -n "$CIVITAI_TOKEN" ]; then
+            AUTH=(-H "Authorization: Bearer $CIVITAI_TOKEN")
+          fi
+
           case "$URL" in
             *civitai*/models/*)
               MODEL_ID=$(echo "$URL" | sed -E 's#.*/models/([0-9]+).*#\1#')
               VER_ID=$(echo "$URL" | sed -nE 's#.*modelVersionId=([0-9]+).*#\1#p')
-              JSON=$(curl -fsSL "https://civitai.com/api/v1/models/$MODEL_ID")
+              JSON=$(curl -fsSL "${AUTH[@]}" "https://civitai.com/api/v1/models/$MODEL_ID")
               if [ -n "$VER_ID" ]; then
                 DL=$(echo "$JSON" | jq -r --arg v "$VER_ID" '.modelVersions[] | select((.id|tostring)==$v) | .files[0].downloadUrl' | head -n1)
                 NAME=$(echo "$JSON" | jq -r --arg v "$VER_ID" '.modelVersions[] | select((.id|tostring)==$v) | .files[0].name' | head -n1)
@@ -192,14 +197,14 @@ jobs:
               ;;
             *civitai*/api/v1/model-versions/*)
               VID=$(echo "$URL" | sed -E 's#.*model-versions/([0-9]+).*#\1#')
-              JSON=$(curl -fsSL "https://civitai.com/api/v1/model-versions/$VID")
+              JSON=$(curl -fsSL "${AUTH[@]}" "https://civitai.com/api/v1/model-versions/$VID")
               DL=$(echo "$JSON" | jq -r '.files[0].downloadUrl')
               NAME=$(echo "$JSON" | jq -r '.files[0].name')
               ;;
             *civitai*/api/download/models/*)
               VID=$(echo "$URL" | sed -E 's#.*/api/download/models/([0-9]+).*#\1#')
               FILE_ID=$(echo "$URL" | sed -nE 's#.*fileId=([0-9]+).*#\1#p')
-              JSON=$(curl -fsSL "https://civitai.com/api/v1/model-versions/$VID" || true)
+              JSON=$(curl -fsSL "${AUTH[@]}" "https://civitai.com/api/v1/model-versions/$VID" || true)
               if [ -n "$JSON" ]; then
                 if [ -n "$FILE_ID" ]; then
                   NAME=$(echo "$JSON" | jq -r --arg f "$FILE_ID" '.files[] | select((.id|tostring)==$f) | .name' | head -n1)
@@ -229,11 +234,6 @@ jobs:
             LOCAL="upload.bin"
           fi
           LOCAL=$(basename "$LOCAL")
-
-          AUTH=()
-          if [ -n "$CIVITAI_TOKEN" ] && [[ "$DL" == *civitai.com* ]]; then
-            AUTH=(-H "Authorization: Bearer $CIVITAI_TOKEN")
-          fi
 
           echo "Downloading: $DL -> $LOCAL"
           curl -fL --retry 3 --retry-delay 5 "${AUTH[@]}" -o "$LOCAL" "$DL"
