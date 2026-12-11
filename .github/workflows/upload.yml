@@ -468,6 +468,8 @@ jobs:
             case "$REMOTE" in */) ;; *) REMOTE="$REMOTE/" ;; esac
           fi
 
+          "$BIN" mkdir "$REMOTE" >/dev/null 2>&1 || true
+
           set +e
           OUT=$(timeout 1800 "$BIN" upload --retry 3 "$FILE" "$REMOTE" --policy overwrite 2>&1)
           CODE=$?
