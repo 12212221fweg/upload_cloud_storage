@@ -460,7 +460,10 @@ jobs:
             gh release create civitai-batch --repo "$GITHUB_REPOSITORY" --title "C站批量包" --notes "C站模型批量中转包" --prerelease || true
           FILE="${{ steps.package.outputs.package_path }}"
           TRACE="${{ inputs.trace_id }}"
-          gh release upload civitai-batch "${FILE}#pkg_${TRACE}.zip" --repo "$GITHUB_REPOSITORY" --clobber
+          TMP="pkg_${TRACE}.zip"
+          cp "$FILE" "$TMP"
+          gh release upload civitai-batch "$TMP" --repo "$GITHUB_REPOSITORY" --clobber
+          rm -f "$TMP"
 
       - name: 88-Upload to cloud
         id: upload
