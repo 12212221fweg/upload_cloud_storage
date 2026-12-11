@@ -398,13 +398,29 @@ jobs:
             echo "$M_VDESC_CLEAN"
           } > "$PKG/模型说明.txt"
 
-          if [ -n "$M_PREVIEW" ] && [ "$M_PREVIEW" != "null" ]; then
-            case "$M_PREVIEW" in *.mp4) PNAME="预览.mp4";; *) PNAME="预览.jpg";; esac
-            if curl -fsSL "${AUTH[@]}" -o "$PKG/$PNAME" "$M_PREVIEW"; then
-              echo "预览图：$PNAME（C站原图，仅保存在本网盘）" >> "$PKG/模型说明.txt"
+          PREVIEW_URLS=()
+          if [ -n "$VJ" ]; then
+            mapfile -t PREVIEW_URLS < <(echo "$VJ" | jq -r '([.images[]? | select(.type=="image") | .url][0:6] | .[])')
+            if [ ${#PREVIEW_URLS[@]} -eq 0 ]; then
+              mapfile -t PREVIEW_URLS < <(echo "$VJ" | jq -r '([.images[]? | select(.type=="video") | .url][0:3] | .[])')
+            fi
+          fi
+          PREVIEW_NAMES=()
+          IDX=0
+          for PU in "${PREVIEW_URLS[@]}"; do
+            [ -z "$PU" ] && continue
+            IDX=$((IDX+1))
+            case "$PU" in *.mp4*) PEXT="mp4";; *) PEXT="jpg";; esac
+            PNAME=$(printf "预览_%02d.%s" "$IDX" "$PEXT")
+            if curl -fsSL "${AUTH[@]}" -o "$PKG/$PNAME" "$PU"; then
+              PREVIEW_NAMES+=("$PNAME")
             else
               rm -f "$PKG/$PNAME"
             fi
+          done
+          if [ ${#PREVIEW_NAMES[@]} -gt 0 ]; then
+            JOINED=$(IFS='、'; echo "${PREVIEW_NAMES[*]}")
+            echo "预览图：${JOINED}（C站原图，仅保存在本网盘）" >> "$PKG/模型说明.txt"
           fi
           echo "归档时间：$(date +%F)" >> "$PKG/模型说明.txt"
 
