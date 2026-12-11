@@ -196,6 +196,20 @@ jobs:
               DL=$(echo "$JSON" | jq -r '.files[0].downloadUrl')
               NAME=$(echo "$JSON" | jq -r '.files[0].name')
               ;;
+            *api/download/models/*)
+              VID=$(echo "$URL" | sed -E 's#.*/api/download/models/([0-9]+).*#\1#')
+              FILE_ID=$(echo "$URL" | sed -nE 's#.*fileId=([0-9]+).*#\1#p')
+              JSON=$(curl -fsSL "https://civitai.com/api/v1/model-versions/$VID" || true)
+              if [ -n "$JSON" ]; then
+                if [ -n "$FILE_ID" ]; then
+                  NAME=$(echo "$JSON" | jq -r --arg f "$FILE_ID" '.files[] | select((.id|tostring)==$f) | .name' | head -n1)
+                fi
+                if [ -z "$NAME" ] || [ "$NAME" = "null" ]; then
+                  NAME=$(echo "$JSON" | jq -r '.files[0].name // empty')
+                fi
+              fi
+              DL="$URL"
+              ;;
             *)
               DL="$URL"
               ;;
@@ -206,8 +220,10 @@ jobs:
             exit 1
           fi
 
-          if [ -z "$LOCAL" ] && [ -n "$NAME" ] && [ "$NAME" != "null" ]; then
-            LOCAL="$NAME"
+          if [ -z "$LOCAL" ] || [[ "$LOCAL" != *.* ]]; then
+            if [ -n "$NAME" ] && [ "$NAME" != "null" ]; then
+              LOCAL="$NAME"
+            fi
           fi
           if [ -z "$LOCAL" ]; then
             LOCAL="upload.bin"
@@ -253,8 +269,9 @@ jobs:
           fi
 
           BIN=$(ls tools/BaiduPCS-Go-*/BaiduPCS-Go | head -n1)
-          "$BIN" config set -appid=250528 >/dev/null 2>&1 || true
           "$BIN" login -cookies="$COOKIE_BAIDU" >/dev/null 2>&1 || true
+          "$BIN" config set -appid=250528 >/dev/null 2>&1 || true
+          "$BIN" config 2>/dev/null | grep -E "appid" || true
           "$BIN" who || true
 
           FILE="${{ steps.download.outputs.download_path }}"
