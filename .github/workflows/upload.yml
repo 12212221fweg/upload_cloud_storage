@@ -503,6 +503,29 @@ jobs:
             case "$REMOTE" in */) ;; *) REMOTE="$REMOTE/" ;; esac
           fi
 
+          # BaiduPCS-Go 的 mkdir/rm 依赖 pcs token，cookie 登录时经常报 31030；
+          # 上传前改用百度网页 API 建目录，避免“文件不存在”导致上传失败。
+          REMOTE_CHECK="${REMOTE%/}"
+          LIST=$(curl -sS -G 'https://pan.baidu.com/api/list' \
+            --data-urlencode "dir=$REMOTE_CHECK" \
+            --data 'web=1' --data 'page=1' --data 'num=1' \
+            --data 'channel=chunlei' --data 'app_id=250528' --data 'clienttype=0' \
+            -H "Cookie: $COOKIE_BAIDU" || true)
+          echo "$LIST" | jq -c '{errno,path}' || true
+          if [ "$(echo "$LIST" | jq -r '.errno // 999')" != "0" ]; then
+            CREATE=$(curl -sS -X POST 'https://pan.baidu.com/api/create?a=commit&channel=chunlei&web=1&app_id=250528&clienttype=0' \
+              -H "Cookie: $COOKIE_BAIDU" \
+              --data-urlencode "path=$REMOTE_CHECK" \
+              --data 'isdir=1' --data 'block_list=[]' || true)
+            echo "$CREATE" | jq -c '{errno,path,status}' || true
+            ERR=$(echo "$CREATE" | jq -r '.errno // 999')
+            if [ "$ERR" != "0" ] && [ "$ERR" != "-8" ]; then
+              echo "❌ 创建网盘目录失败 errno=$ERR"
+              jq -n --arg p "$REMOTE" '{status:"failed", message:"mkdir failed", remote_path:$p}' > result.json
+              exit 1
+            fi
+          fi
+
           "$BIN" mkdir "$REMOTE" >/dev/null 2>&1 || true
 
           set +e
@@ -564,5 +587,6 @@ jobs:
           echo "🔥 TOTAL WORKFLOW TIME: ${TOTAL}s"
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### 🔥 Total: ${TOTAL}s" >> $GITHUB_STEP_SUMMARY
+
 
 
