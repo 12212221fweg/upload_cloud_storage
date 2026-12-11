@@ -288,35 +288,64 @@ jobs:
           if [ -z "$VID" ]; then VID=$(echo "$INPUT_URL" | sed -nE 's#.*model-versions/([0-9]+).*#\1#p'); fi
           if [ -z "$VID" ]; then VID=$(echo "$INPUT_URL" | sed -nE 's#.*/api/download/models/([0-9]+).*#\1#p'); fi
 
-          JSON=""
+          MJ=""
+          if [ -n "$MODEL_ID" ]; then
+            MJ=$(curl -fsSL "${AUTH[@]}" "https://civitai.com/api/v1/models/$MODEL_ID" || true)
+          fi
+          if [ -z "$MODEL_ID" ] && [ -n "$VID" ]; then
+            VJ0=$(curl -fsSL "${AUTH[@]}" "https://civitai.com/api/v1/model-versions/$VID" || true)
+            MODEL_ID=$(echo "$VJ0" | jq -r '.modelId // empty' 2>/dev/null)
+            if [ -n "$MODEL_ID" ]; then
+              MJ=$(curl -fsSL "${AUTH[@]}" "https://civitai.com/api/v1/models/$MODEL_ID" || true)
+            fi
+          fi
+          if [ -z "$VID" ] && [ -n "$MJ" ]; then
+            VID=$(echo "$MJ" | jq -r '.modelVersions[0].id // empty' 2>/dev/null)
+          fi
+
+          VJ=""
           if [ -n "$VID" ]; then
-            JSON=$(curl -fsSL "${AUTH[@]}" "https://civitai.com/api/v1/model-versions/$VID" || true)
-          elif [ -n "$MODEL_ID" ]; then
-            JSON=$(curl -fsSL "${AUTH[@]}" "https://civitai.com/api/v1/models/$MODEL_ID" || true)
+            VJ=$(curl -fsSL "${AUTH[@]}" "https://civitai.com/api/v1/model-versions/$VID" || true)
           fi
 
           M_TITLE=""; M_TYPE="LORA"; M_BASE=""; M_VER=""; M_TRIG=""; M_PREVIEW=""; M_PAGE=""
-          if [ -n "$JSON" ]; then
-            if echo "$JSON" | jq -e 'has("modelVersions")' >/dev/null 2>&1; then
-              M_TITLE=$(echo "$JSON" | jq -r '.name // empty')
-              M_TYPE=$(echo "$JSON" | jq -r '.type // "LORA"')
-              M_BASE=$(echo "$JSON" | jq -r '.modelVersions[0].baseModel // empty')
-              M_VER=$(echo "$JSON" | jq -r '.modelVersions[0].name // empty')
-              M_TRIG=$(echo "$JSON" | jq -r '(.modelVersions[0].trainedWords // []) | join(", ")')
-              M_PREVIEW=$(echo "$JSON" | jq -r '.modelVersions[0].images[]? | select(.type=="image") | .url' | head -n1)
-              M_PAGE="https://civitai.com/models/${MODEL_ID}"
-            else
-              M_TITLE=$(echo "$JSON" | jq -r '.model.name // .name // empty')
-              M_TYPE=$(echo "$JSON" | jq -r '.model.type // "LORA"')
-              M_BASE=$(echo "$JSON" | jq -r '.baseModel // empty')
-              M_VER=$(echo "$JSON" | jq -r '.name // empty')
-              M_TRIG=$(echo "$JSON" | jq -r '(.trainedWords // []) | join(", ")')
-              M_PREVIEW=$(echo "$JSON" | jq -r '.images[]? | select(.type=="image") | .url' | head -n1)
-              MID=$(echo "$JSON" | jq -r '.modelId // empty')
-              if [ -n "$MID" ]; then M_PAGE="https://civitai.com/models/${MID}"; fi
-            fi
+          M_AUTHOR=""; M_TAGS=""; M_DL="0"; M_LIKES="0"; M_NSFW="否"; M_DESC=""; M_VDESC=""
+          M_DATE=""; M_SHA=""; M_SIZEKB="0"
+          if [ -n "$MJ" ]; then
+            M_TITLE=$(echo "$MJ" | jq -r '.name // empty')
+            M_TYPE=$(echo "$MJ" | jq -r '.type // "LORA"')
+            M_AUTHOR=$(echo "$MJ" | jq -r '.creator.username // empty')
+            M_TAGS=$(echo "$MJ" | jq -r '(.tags // []) | map(if type=="object" then (.name // empty) else . end) | map(select(. != "")) | join(", ")')
+            M_DL=$(echo "$MJ" | jq -r '.stats.downloadCount // 0')
+            M_LIKES=$(echo "$MJ" | jq -r '.stats.thumbsUpCount // 0')
+            M_NSFW=$(echo "$MJ" | jq -r 'if .nsfw then "是" else "否" end')
+            M_DESC=$(echo "$MJ" | jq -r '.description // empty')
+            M_PAGE="https://civitai.com/models/${MODEL_ID}"
+          fi
+          if [ -n "$VJ" ]; then
+            M_BASE=$(echo "$VJ" | jq -r '.baseModel // empty')
+            M_VER=$(echo "$VJ" | jq -r '.name // empty')
+            M_TRIG=$(echo "$VJ" | jq -r '(.trainedWords // []) | join(", ")')
+            M_VDESC=$(echo "$VJ" | jq -r '.description // empty')
+            M_DATE=$(echo "$VJ" | jq -r '.publishedAt // .createdAt // empty' | cut -c1-10)
+            M_SHA=$(echo "$VJ" | jq -r '.files[0].hashes.SHA256 // empty')
+            M_SIZEKB=$(echo "$VJ" | jq -r '.files[0].sizeKB // 0')
+            M_PREVIEW=$(echo "$VJ" | jq -r '([.images[]? | select(.type=="image") | .url] + [.images[]? | .url]) | .[0] // empty')
           fi
           if [ -z "$M_TITLE" ] || [ "$M_TITLE" = "null" ]; then M_TITLE="${NAME%.*}"; fi
+
+          clean_html() {
+            sed -E 's#<\s*(br|/p|/li|/h[1-6])\s*/?>#\n#g' \
+              | sed -E 's#<[^>]+># #g' \
+              | sed 's/&nbsp;/ /g; s/&amp;/\&/g; s/&quot;/"/g; s/&#39;/'"'"'/g; s/&lt;/</g; s/&gt;/>/g' \
+              | tr -s ' ' \
+              | sed '/^[[:space:]]*$/d' \
+              | cut -c1-1800
+          }
+          M_DESC_CLEAN=$(printf '%s' "$M_DESC" | clean_html)
+          M_VDESC_CLEAN=$(printf '%s' "$M_VDESC" | clean_html)
+          if [ -z "$M_DESC_CLEAN" ]; then M_DESC_CLEAN="（C站未提供）"; fi
+          if [ -z "$M_VDESC_CLEAN" ]; then M_VDESC_CLEAN="（C站未提供）"; fi
 
           TYPE_CN="LoRA"
           case "$(echo "$M_TYPE" | tr '[:upper:]' '[:lower:]')" in
@@ -344,15 +373,29 @@ jobs:
 
           mkdir -p "$PKG"
           mv "$FILE" "$PKG/"
+          SIZE_MB=$(awk -v k="$M_SIZEKB" 'BEGIN{printf "%.2f", k/1024}')
+          EXT=$(echo "${NAME##*.}" | tr '[:upper:]' '[:lower:]')
           {
             echo "模型名称：$M_TITLE"
             echo "类型：$TYPE_CN"
-            echo "基础模型：$M_BASE"
-            echo "触发词：${M_TRIG:-（无）}"
+            echo "基础模型：${M_BASE:-未知}"
             echo "版本：${M_VER:-未知}"
-            echo "原文件名：$NAME"
+            echo "触发词：${M_TRIG:-（无）}"
+            echo "作者：${M_AUTHOR:-未知}"
+            echo "发布：${M_DATE:-未知}"
             echo "C站页面：${M_PAGE:-未知}"
-            echo "归档时间：$(date +%F)"
+            echo "下载量：${M_DL:-0}"
+            echo "点赞：${M_LIKES:-0}"
+            echo "标签：${M_TAGS:-（无）}"
+            echo "NSFW：${M_NSFW}"
+            echo "原文件名：$NAME"
+            echo "文件格式：$EXT"
+            echo "大小：${SIZE_MB} MB"
+            echo "SHA256：${M_SHA:-未知}"
+            echo "简介："
+            echo "$M_DESC_CLEAN"
+            echo "版本说明："
+            echo "$M_VDESC_CLEAN"
           } > "$PKG/模型说明.txt"
 
           if [ -n "$M_PREVIEW" ] && [ "$M_PREVIEW" != "null" ]; then
@@ -363,6 +406,7 @@ jobs:
               rm -f "$PKG/$PNAME"
             fi
           fi
+          echo "归档时间：$(date +%F)" >> "$PKG/模型说明.txt"
 
           ZIP="${PKG}.zip"
           zip -r -0 "$ZIP" "$PKG" >/dev/null
@@ -460,3 +504,4 @@ jobs:
           echo "🔥 TOTAL WORKFLOW TIME: ${TOTAL}s"
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### 🔥 Total: ${TOTAL}s" >> $GITHUB_STEP_SUMMARY
+
