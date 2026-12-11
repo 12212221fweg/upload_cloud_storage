@@ -375,7 +375,7 @@ jobs:
           if [ -z "$BASE_SHORT" ]; then BASE_SHORT="通用"; fi
 
           SAFE_TITLE=$(echo "$M_TITLE" | sed 's/\[/(/g; s/\]/)/g' | tr '/\\:*?"<>|' '_________' | sed 's/[[:space:]]*$//' | cut -c1-60)
-          SAFE_VER=$(echo "$M_VER" | tr '/\\:*?"<>|' '_________' | cut -c1-30)
+          SAFE_VER=$(echo "$M_VER" | sed 's/\[/(/g; s/\]/)/g' | tr '/\\:*?"<>|' '_________' | cut -c1-30)
           PKG="【${TYPE_CN}·${BASE_SHORT}】${SAFE_TITLE}"
           if [ -n "$SAFE_VER" ] && [ "$SAFE_VER" != "null" ]; then PKG="${PKG}_${SAFE_VER}"; fi
 
