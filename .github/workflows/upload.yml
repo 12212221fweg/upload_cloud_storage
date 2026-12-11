@@ -46,6 +46,14 @@ on:
         required: false
         type: string
         default: ''
+      package_only:
+        description: '仅打包并产出 artifact（1=是，0=直接上传）'
+        required: false
+        type: choice
+        options:
+          - '0'
+          - '1'
+        default: '0'
 
 run-name: >-
   [${{ 
@@ -432,8 +440,18 @@ jobs:
           ls -lh "$ZIP"
           echo "✅ 打包完成: $ZIP"
 
+      - name: 87-Upload package artifact
+        if: ${{ inputs.package_only == '1' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: ${{ steps.package.outputs.package_path }}
+          compression-level: 0
+          if-no-files-found: error
+
       - name: 88-Upload to cloud
         id: upload
+        if: ${{ inputs.package_only != '1' }}
         env:
           COOKIE_BAIDU: ${{ vars.COOKIE_BAIDU || secrets.COOKIE_BAIDU || '' }}
           PDIR_FID: ${{ vars.PDIR_FID || secrets.PDIR_FID || '' }}
@@ -490,6 +508,13 @@ jobs:
           echo "⏱ Upload cost: ${COST}s"
           echo "- Upload to cloud: ${COST}s" >> $GITHUB_STEP_SUMMARY
 
+      - name: 89-Package only result
+        if: ${{ inputs.package_only == '1' }}
+        run: |
+          jq -n --arg f "${{ steps.package.outputs.package_name }}" --arg p "${{ inputs.remote_dir }}" \
+            '{status:"packaged", file_name:$f, remote_path:$p}' > result.json
+          cat result.json
+
       - name: 90-Upload result
         if: always()
         uses: actions/upload-artifact@v4
@@ -507,7 +532,7 @@ jobs:
 
           STATUS=$(jq -r '.status // "unknown"' result.json)
 
-          if [ "$STATUS" != "success" ]; then
+          if [ "$STATUS" != "success" ] && [ "$STATUS" != "packaged" ]; then
             echo "❌ Failed with status=$STATUS"
             cat result.json
             exit 1
