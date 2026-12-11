@@ -252,6 +252,126 @@ jobs:
           echo "⏱ Download cost: ${COST}s"
           echo "- Download file: ${COST}s" >> $GITHUB_STEP_SUMMARY
 
+      - name: 65-Package model
+        id: package
+        env:
+          DOWNLOAD_PATH: ${{ steps.download.outputs.download_path }}
+          FILE_NAME: ${{ steps.download.outputs.file_name }}
+          INPUT_URL: ${{ inputs.url }}
+          CIVITAI_TOKEN: ${{ secrets.CIVITAI_TOKEN || '' }}
+        run: |
+          STEP_START=$(date +%s)
+          echo "▶️ START Package"
+          FILE="$DOWNLOAD_PATH"
+          NAME="$FILE_NAME"
+          if [ -z "$FILE" ] || [ ! -f "$FILE" ]; then
+            echo "❌ 打包输入不存在: $FILE"
+            exit 1
+          fi
+
+          case "$NAME" in
+            *.zip)
+              echo "package_path=$FILE" >> $GITHUB_OUTPUT
+              echo "package_name=$NAME" >> $GITHUB_OUTPUT
+              echo "✅ 已是压缩包，跳过二次打包"
+              exit 0
+              ;;
+          esac
+
+          AUTH=()
+          if [ -n "$CIVITAI_TOKEN" ]; then
+            AUTH=(-H "Authorization: Bearer $CIVITAI_TOKEN")
+          fi
+
+          MODEL_ID=$(echo "$INPUT_URL" | sed -nE 's#.*/models/([0-9]+).*#\1#p')
+          VID=$(echo "$INPUT_URL" | sed -nE 's#.*modelVersionId=([0-9]+).*#\1#p')
+          if [ -z "$VID" ]; then VID=$(echo "$INPUT_URL" | sed -nE 's#.*model-versions/([0-9]+).*#\1#p'); fi
+          if [ -z "$VID" ]; then VID=$(echo "$INPUT_URL" | sed -nE 's#.*/api/download/models/([0-9]+).*#\1#p'); fi
+
+          JSON=""
+          if [ -n "$VID" ]; then
+            JSON=$(curl -fsSL "${AUTH[@]}" "https://civitai.com/api/v1/model-versions/$VID" || true)
+          elif [ -n "$MODEL_ID" ]; then
+            JSON=$(curl -fsSL "${AUTH[@]}" "https://civitai.com/api/v1/models/$MODEL_ID" || true)
+          fi
+
+          M_TITLE=""; M_TYPE="LORA"; M_BASE=""; M_VER=""; M_TRIG=""; M_PREVIEW=""; M_PAGE=""
+          if [ -n "$JSON" ]; then
+            if echo "$JSON" | jq -e 'has("modelVersions")' >/dev/null 2>&1; then
+              M_TITLE=$(echo "$JSON" | jq -r '.name // empty')
+              M_TYPE=$(echo "$JSON" | jq -r '.type // "LORA"')
+              M_BASE=$(echo "$JSON" | jq -r '.modelVersions[0].baseModel // empty')
+              M_VER=$(echo "$JSON" | jq -r '.modelVersions[0].name // empty')
+              M_TRIG=$(echo "$JSON" | jq -r '(.modelVersions[0].trainedWords // []) | join(", ")')
+              M_PREVIEW=$(echo "$JSON" | jq -r '.modelVersions[0].images[]? | select(.type=="image") | .url' | head -n1)
+              M_PAGE="https://civitai.com/models/${MODEL_ID}"
+            else
+              M_TITLE=$(echo "$JSON" | jq -r '.model.name // .name // empty')
+              M_TYPE=$(echo "$JSON" | jq -r '.model.type // "LORA"')
+              M_BASE=$(echo "$JSON" | jq -r '.baseModel // empty')
+              M_VER=$(echo "$JSON" | jq -r '.name // empty')
+              M_TRIG=$(echo "$JSON" | jq -r '(.trainedWords // []) | join(", ")')
+              M_PREVIEW=$(echo "$JSON" | jq -r '.images[]? | select(.type=="image") | .url' | head -n1)
+              MID=$(echo "$JSON" | jq -r '.modelId // empty')
+              if [ -n "$MID" ]; then M_PAGE="https://civitai.com/models/${MID}"; fi
+            fi
+          fi
+          if [ -z "$M_TITLE" ] || [ "$M_TITLE" = "null" ]; then M_TITLE="${NAME%.*}"; fi
+
+          TYPE_CN="LoRA"
+          case "$(echo "$M_TYPE" | tr '[:upper:]' '[:lower:]')" in
+            lora) TYPE_CN="LoRA";;
+            checkpoint) TYPE_CN="大模型";;
+            *) TYPE_CN="$M_TYPE";;
+          esac
+
+          BASE_SHORT=""
+          case "$M_BASE" in
+            *Wan*) BASE_SHORT="Wan2.2";;
+            *Pony*) BASE_SHORT="Pony";;
+            *Illustrious*) BASE_SHORT="Illustrious";;
+            *Flux*) BASE_SHORT="Flux";;
+            *SDXL*) BASE_SHORT="SDXL";;
+            *"SD 1.5"*|*SD1.5*) BASE_SHORT="SD1.5";;
+          esac
+          if [ -z "$BASE_SHORT" ]; then BASE_SHORT=$(echo "$M_BASE" | tr -d ' ' | cut -c1-12); fi
+          if [ -z "$BASE_SHORT" ]; then BASE_SHORT="通用"; fi
+
+          SAFE_TITLE=$(echo "$M_TITLE" | tr '/\\:*?"<>|' '_________' | sed 's/[[:space:]]*$//' | cut -c1-60)
+          SAFE_VER=$(echo "$M_VER" | tr '/\\:*?"<>|' '_________' | cut -c1-30)
+          PKG="【${TYPE_CN}·${BASE_SHORT}】${SAFE_TITLE}"
+          if [ -n "$SAFE_VER" ] && [ "$SAFE_VER" != "null" ]; then PKG="${PKG}_${SAFE_VER}"; fi
+
+          mkdir -p "$PKG"
+          mv "$FILE" "$PKG/"
+          {
+            echo "模型名称：$M_TITLE"
+            echo "类型：$TYPE_CN"
+            echo "基础模型：$M_BASE"
+            echo "触发词：${M_TRIG:-（无）}"
+            echo "版本：${M_VER:-未知}"
+            echo "原文件名：$NAME"
+            echo "C站页面：${M_PAGE:-未知}"
+            echo "归档时间：$(date +%F)"
+          } > "$PKG/模型说明.txt"
+
+          if [ -n "$M_PREVIEW" ] && [ "$M_PREVIEW" != "null" ]; then
+            case "$M_PREVIEW" in *.mp4) PNAME="预览.mp4";; *) PNAME="预览.jpg";; esac
+            if curl -fsSL "${AUTH[@]}" -o "$PKG/$PNAME" "$M_PREVIEW"; then
+              echo "预览图：$PNAME（C站原图，仅保存在本网盘）" >> "$PKG/模型说明.txt"
+            else
+              rm -f "$PKG/$PNAME"
+            fi
+          fi
+
+          ZIP="${PKG}.zip"
+          zip -r -0 "$ZIP" "$PKG" >/dev/null
+          rm -rf "$PKG"
+          echo "package_path=$PWD/$ZIP" >> $GITHUB_OUTPUT
+          echo "package_name=$ZIP" >> $GITHUB_OUTPUT
+          ls -lh "$ZIP"
+          echo "✅ 打包完成: $ZIP"
+
       - name: 88-Upload to cloud
         id: upload
         env:
@@ -280,7 +400,7 @@ jobs:
           "$BIN" config 2>/dev/null | grep -E "appid" || true
           "$BIN" who || true
 
-          FILE="${{ steps.download.outputs.download_path }}"
+          FILE="${{ steps.package.outputs.package_path }}"
           REMOTE="/C站转存/"
           if [ -n "$INPUT_REMOTE_DIR" ]; then
             REMOTE="$INPUT_REMOTE_DIR"
