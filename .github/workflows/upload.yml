@@ -453,7 +453,7 @@ jobs:
           fi
 
           set +e
-          OUT=$(timeout 240 "$BIN" upload "$FILE" "$REMOTE" --policy overwrite 2>&1)
+          OUT=$(timeout 1800 "$BIN" upload --retry 3 "$FILE" "$REMOTE" --policy overwrite 2>&1)
           CODE=$?
           set -e
           echo "$OUT"
@@ -504,4 +504,5 @@ jobs:
           echo "🔥 TOTAL WORKFLOW TIME: ${TOTAL}s"
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### 🔥 Total: ${TOTAL}s" >> $GITHUB_STEP_SUMMARY
+
 
