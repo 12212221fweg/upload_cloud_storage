@@ -76,7 +76,7 @@ jobs:
         github.event.inputs.channel == '2' && 'cmcc' ||
         'unknown'
       }}] ${{ github.event.inputs.local_file || 'upload' }} (${{ github.event.inputs.trace_id }})
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, baidu-cn]
     permissions:
       contents: write
     environment: prod
@@ -191,16 +191,16 @@ jobs:
           LOCAL="$INPUT_LOCAL"
           NAME=""
 
-          AUTH=()
+          AUTH=(-A "Mozilla/5.0")
           if [ -n "$CIVITAI_TOKEN" ]; then
-            AUTH=(-H "Authorization: Bearer $CIVITAI_TOKEN")
+            AUTH=(-A "Mozilla/5.0" -H "Authorization: Bearer $CIVITAI_TOKEN")
           fi
 
           case "$URL" in
             *civitai*/models/*)
               MODEL_ID=$(echo "$URL" | sed -E 's#.*/models/([0-9]+).*#\1#')
               VER_ID=$(echo "$URL" | sed -nE 's#.*modelVersionId=([0-9]+).*#\1#p')
-              JSON=$(curl -fsSL "${AUTH[@]}" "https://civitai.com/api/v1/models/$MODEL_ID")
+              JSON=$(curl -fsSL "${AUTH[@]}" "https://civitai.red/api/v1/models/$MODEL_ID")
               if [ -n "$VER_ID" ]; then
                 DL=$(echo "$JSON" | jq -r --arg v "$VER_ID" '.modelVersions[] | select((.id|tostring)==$v) | .files[0].downloadUrl' | head -n1)
                 NAME=$(echo "$JSON" | jq -r --arg v "$VER_ID" '.modelVersions[] | select((.id|tostring)==$v) | .files[0].name' | head -n1)
@@ -211,14 +211,14 @@ jobs:
               ;;
             *civitai*/api/v1/model-versions/*)
               VID=$(echo "$URL" | sed -E 's#.*model-versions/([0-9]+).*#\1#')
-              JSON=$(curl -fsSL "${AUTH[@]}" "https://civitai.com/api/v1/model-versions/$VID")
+              JSON=$(curl -fsSL "${AUTH[@]}" "https://civitai.red/api/v1/model-versions/$VID")
               DL=$(echo "$JSON" | jq -r '.files[0].downloadUrl')
               NAME=$(echo "$JSON" | jq -r '.files[0].name')
               ;;
             *civitai*/api/download/models/*)
               VID=$(echo "$URL" | sed -E 's#.*/api/download/models/([0-9]+).*#\1#')
               FILE_ID=$(echo "$URL" | sed -nE 's#.*fileId=([0-9]+).*#\1#p')
-              JSON=$(curl -fsSL "${AUTH[@]}" "https://civitai.com/api/v1/model-versions/$VID" || true)
+              JSON=$(curl -fsSL "${AUTH[@]}" "https://civitai.red/api/v1/model-versions/$VID" || true)
               if [ -n "$JSON" ]; then
                 if [ -n "$FILE_ID" ]; then
                   NAME=$(echo "$JSON" | jq -r --arg f "$FILE_ID" '.files[] | select((.id|tostring)==$f) | .name' | head -n1)
@@ -292,9 +292,9 @@ jobs:
               ;;
           esac
 
-          AUTH=()
+          AUTH=(-A "Mozilla/5.0")
           if [ -n "$CIVITAI_TOKEN" ]; then
-            AUTH=(-H "Authorization: Bearer $CIVITAI_TOKEN")
+            AUTH=(-A "Mozilla/5.0" -H "Authorization: Bearer $CIVITAI_TOKEN")
           fi
 
           MODEL_ID=$(echo "$INPUT_URL" | sed -nE 's#.*/models/([0-9]+).*#\1#p')
@@ -304,13 +304,13 @@ jobs:
 
           MJ=""
           if [ -n "$MODEL_ID" ]; then
-            MJ=$(curl -fsSL "${AUTH[@]}" "https://civitai.com/api/v1/models/$MODEL_ID" || true)
+            MJ=$(curl -fsSL "${AUTH[@]}" "https://civitai.red/api/v1/models/$MODEL_ID" || true)
           fi
           if [ -z "$MODEL_ID" ] && [ -n "$VID" ]; then
-            VJ0=$(curl -fsSL "${AUTH[@]}" "https://civitai.com/api/v1/model-versions/$VID" || true)
+            VJ0=$(curl -fsSL "${AUTH[@]}" "https://civitai.red/api/v1/model-versions/$VID" || true)
             MODEL_ID=$(echo "$VJ0" | jq -r '.modelId // empty' 2>/dev/null)
             if [ -n "$MODEL_ID" ]; then
-              MJ=$(curl -fsSL "${AUTH[@]}" "https://civitai.com/api/v1/models/$MODEL_ID" || true)
+              MJ=$(curl -fsSL "${AUTH[@]}" "https://civitai.red/api/v1/models/$MODEL_ID" || true)
             fi
           fi
           if [ -z "$VID" ] && [ -n "$MJ" ]; then
@@ -319,7 +319,7 @@ jobs:
 
           VJ=""
           if [ -n "$VID" ]; then
-            VJ=$(curl -fsSL "${AUTH[@]}" "https://civitai.com/api/v1/model-versions/$VID" || true)
+            VJ=$(curl -fsSL "${AUTH[@]}" "https://civitai.red/api/v1/model-versions/$VID" || true)
           fi
 
           M_TITLE=""; M_TYPE="LORA"; M_BASE=""; M_VER=""; M_TRIG=""; M_PREVIEW=""; M_PAGE=""
@@ -536,7 +536,7 @@ jobs:
           for ATTEMPT in 1 2 3; do
             echo "▶️ 上传尝试 $ATTEMPT/3"
             set +e
-            OUT=$(timeout 300 "$BIN" upload -p 4 --retry 2 "$FILE" "$REMOTE" --policy overwrite 2>&1)
+            OUT=$(timeout 300 "$BIN" upload -p 1 --retry 2 "$FILE" "$REMOTE" --policy overwrite 2>&1)
             CODE=$?
             set -e
             echo "$OUT"
