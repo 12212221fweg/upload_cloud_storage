@@ -68,21 +68,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  upload:
+  prepare:
     name: >-
-      [${{ 
-        github.event.inputs.channel == '0' && 'quark' ||
-        github.event.inputs.channel == '1' && 'baidu' ||
-        github.event.inputs.channel == '2' && 'cmcc' ||
-        'unknown'
-      }}] ${{ github.event.inputs.local_file || 'upload' }} (${{ github.event.inputs.trace_id }})
-    runs-on: [self-hosted, linux, x64, baidu-cn]
+      [prepare] ${{ github.event.inputs.local_file || 'upload' }} (${{ github.event.inputs.trace_id }})
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     environment: prod
+    outputs:
+      package_name: ${{ steps.package.outputs.package_name }}
 
     steps:
-
       - name: 01-Workflow start
         run: |
           echo "WORKFLOW_START=$(date +%s)" >> $GITHUB_ENV
@@ -92,90 +88,16 @@ jobs:
         run: |
           STEP_START=$(date +%s)
           echo "▶️ START Show External IP"
-
           echo "External IP:"
           curl -s ipinfo.io/ip
           echo ""
-
-          if [ "${{ inputs.channel }}" = "1" ] || [[ "${{ inputs.url }}" == https://pan.baidu.com* ]]; then
-            echo "Checking Baidu PCS connectivity..."
-            if curl -sS --connect-timeout 10 --max-time 15 \
-              https://d.pcs.baidu.com > /dev/null; then
-              echo "✅ Baidu Domain reachable"
-            else
-              echo "⚠️ Baidu connectivity precheck timed out; continuing to real upload."
-              echo "Upload result will be validated by result.json."
-            fi
-          fi
-
           STEP_END=$(date +%s)
           COST=$((STEP_END-STEP_START))
-          echo "⏱ Show External IP cost: ${COST}s"
           echo "- Show External IP: ${COST}s" >> $GITHUB_STEP_SUMMARY
 
       - name: 10-Show disk space
         run: |
-          STEP_START=$(date +%s)
-          echo "▶️ START Show disk space"
-
           df -h /
-
-          STEP_END=$(date +%s)
-          COST=$((STEP_END-STEP_START))
-          echo "⏱ Show disk space cost: ${COST}s"
-          echo "- Show disk space: ${COST}s" >> $GITHUB_STEP_SUMMARY
-
-      - name: 20-Checkout code
-        uses: actions/checkout@v4
-      
-      # - name: 25-Install dependencies
-      #   run: |
-      #     STEP_START=$(date +%s)
-      #     echo "▶️ START Install dependencies"
-
-      #     python -m pip install -U pip wheel
-      #     pip install --prefer-binary --progress-bar off \
-      #       requests \
-      #       "huggingface_hub[cli,hf_xet]" \
-      #       safetensors
-
-      #     echo "After Install Deps:"
-      #     df -h /
-
-      #     STEP_END=$(date +%s)
-      #     COST=$((STEP_END-STEP_START))
-      #     echo "⏱ Install dependencies cost: ${COST}s"
-      #     echo "- Install dependencies: ${COST}s" >> $GITHUB_STEP_SUMMARY
-
-      - name: 30-Download binaries
-        run: |
-          STEP_START=$(date +%s)
-          echo "▶️ START Download binaries"
-
-          curl -fsSL -o baidupcs.zip \
-            https://github.com/qjfoidnh/BaiduPCS-Go/releases/download/v4.0.2/BaiduPCS-Go-v4.0.2-linux-amd64.zip
-          unzip -oq baidupcs.zip -d tools
-          chmod +x tools/BaiduPCS-Go-*/BaiduPCS-Go
-          ls -lh tools
-
-          STEP_END=$(date +%s)
-          COST=$((STEP_END-STEP_START))
-          echo "⏱ Download binaries cost: ${COST}s"
-          echo "- Download binaries: ${COST}s" >> $GITHUB_STEP_SUMMARY
-
-      - name: 40-Set permissions
-        run: |
-          STEP_START=$(date +%s)
-          echo "▶️ START Set permissions"
-
-          BIN=$(ls tools/BaiduPCS-Go-*/BaiduPCS-Go | head -n1)
-          chmod +x "$BIN"
-          "$BIN" --version || true
-
-          STEP_END=$(date +%s)
-          COST=$((STEP_END-STEP_START))
-          echo "⏱ Set permissions cost: ${COST}s"
-          echo "- Set permissions: ${COST}s" >> $GITHUB_STEP_SUMMARY
 
       - name: 60-Download file
         id: download
@@ -235,7 +157,9 @@ jobs:
           esac
 
           if [ -n "$DL" ] && [ "$DL" != "null" ]; then
-            DL=$(echo "$DL" | sed 's#https://civitai.com#https://civitai.red#')
+            # prepare 在 GitHub 美国节点运行，用官方 civitai.com 下载域；
+            # .red 只用于 API 查询，它的下载地址会 502。
+            DL=$(echo "$DL" | sed 's#https://civitai.red#https://civitai.com#')
           fi
           if [ -z "$DL" ] || [ "$DL" = "null" ]; then
             echo "❌ 无法解析下载地址: $URL"
@@ -450,11 +374,15 @@ jobs:
           ls -lh "$ZIP"
           echo "✅ 打包完成: $ZIP"
 
+          STEP_END=$(date +%s)
+          COST=$((STEP_END-STEP_START))
+          echo "⏱ Package cost: ${COST}s"
+          echo "- Package: ${COST}s" >> $GITHUB_STEP_SUMMARY
+
       - name: 87-Upload package artifact
-        if: ${{ inputs.package_only == '1' }}
         uses: actions/upload-artifact@v4
         with:
-          name: package
+          name: model-package
           path: ${{ steps.package.outputs.package_path }}
           compression-level: 0
           if-no-files-found: error
@@ -474,9 +402,99 @@ jobs:
           gh release upload civitai-batch "$TMP" --repo "$GITHUB_REPOSITORY" --clobber
           rm -f "$TMP"
 
+      - name: 89-Package only result
+        if: ${{ inputs.package_only == '1' }}
+        run: |
+          jq -n --arg f "${{ steps.package.outputs.package_name }}" --arg p "${{ inputs.remote_dir }}" \
+            '{status:"packaged", file_name:$f, remote_path:$p}' > result.json
+          cat result.json
+
+      - name: 90-Upload prepare result
+        if: ${{ inputs.package_only == '1' && always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: result
+          path: result.json
+
+      - name: 95-Validate prepare result
+        if: ${{ inputs.package_only == '1' }}
+        run: |
+          test -f result.json
+          STATUS=$(jq -r '.status // "unknown"' result.json)
+          if [ "$STATUS" != "packaged" ]; then
+            echo "❌ Failed with status=$STATUS"
+            cat result.json
+            exit 1
+          fi
+
+  upload:
+    name: >-
+      [${{ 
+        github.event.inputs.channel == '0' && 'quark' ||
+        github.event.inputs.channel == '1' && 'baidu' ||
+        github.event.inputs.channel == '2' && 'cmcc' ||
+        'unknown'
+      }}] ${{ github.event.inputs.local_file || 'upload' }} (${{ github.event.inputs.trace_id }})
+    needs: prepare
+    if: ${{ inputs.package_only != '1' }}
+    runs-on: [self-hosted, linux, x64, baidu-cn]
+    permissions:
+      contents: write
+    environment: prod
+
+    steps:
+      - name: 01-Workflow start
+        run: |
+          echo "WORKFLOW_START=$(date +%s)" >> $GITHUB_ENV
+          echo "## ⏱ Workflow Timing Summary" >> $GITHUB_STEP_SUMMARY
+
+      - name: 05-Show External IP
+        run: |
+          echo "External IP:"
+          curl -s ipinfo.io/ip
+          echo ""
+
+      - name: 10-Show disk space
+        run: |
+          df -h /
+
+      - name: 30-Download binaries
+        run: |
+          STEP_START=$(date +%s)
+          echo "▶️ START Download binaries"
+          curl -fsSL -o baidupcs.zip \
+            https://github.com/qjfoidnh/BaiduPCS-Go/releases/download/v4.0.2/BaiduPCS-Go-v4.0.2-linux-amd64.zip
+          unzip -oq baidupcs.zip -d tools
+          chmod +x tools/BaiduPCS-Go-*/BaiduPCS-Go
+          ls -lh tools
+          STEP_END=$(date +%s)
+          COST=$((STEP_END-STEP_START))
+          echo "- Download binaries: ${COST}s" >> $GITHUB_STEP_SUMMARY
+
+      - name: 40-Set permissions
+        run: |
+          BIN=$(ls tools/BaiduPCS-Go-*/BaiduPCS-Go | head -n1)
+          chmod +x "$BIN"
+          "$BIN" --version || true
+
+      - name: 80-Download package artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: model-package
+          path: pkg
+
+      - name: 81-Show package
+        run: |
+          find pkg -maxdepth 1 -type f -printf '%f %s bytes\n'
+          PKG=$(find pkg -maxdepth 1 -type f -name '*.zip' | head -n1)
+          if [ -z "$PKG" ]; then
+            echo "❌ 未找到打包文件"
+            exit 1
+          fi
+          echo "PACKAGE_PATH=$PWD/$PKG" >> $GITHUB_ENV
+
       - name: 88-Upload to cloud
         id: upload
-        if: ${{ inputs.package_only != '1' }}
         env:
           COOKIE_BAIDU: ${{ vars.COOKIE_BAIDU || secrets.COOKIE_BAIDU || '' }}
           PDIR_FID: ${{ vars.PDIR_FID || secrets.PDIR_FID || '' }}
@@ -503,7 +521,7 @@ jobs:
           "$BIN" config 2>/dev/null | grep -E "appid" || true
           "$BIN" who || true
 
-          FILE="${{ steps.package.outputs.package_path }}"
+          FILE="$PACKAGE_PATH"
           REMOTE="/C站转存/"
           if [ -n "$INPUT_REMOTE_DIR" ]; then
             REMOTE="$INPUT_REMOTE_DIR"
@@ -511,8 +529,6 @@ jobs:
             case "$REMOTE" in */) ;; *) REMOTE="$REMOTE/" ;; esac
           fi
 
-          # BaiduPCS-Go 的 mkdir/rm 依赖 pcs token，cookie 登录时经常报 31030；
-          # 上传前改用百度网页 API 建目录，避免“文件不存在”导致上传失败。
           REMOTE_CHECK="${REMOTE%/}"
           LIST=$(curl -sS -G 'https://pan.baidu.com/api/list' \
             --data-urlencode "dir=$REMOTE_CHECK" \
@@ -533,8 +549,6 @@ jobs:
               exit 1
             fi
           fi
-
-          "$BIN" mkdir "$REMOTE" >/dev/null 2>&1 || true
 
           UPLOAD_OK=0
           for ATTEMPT in 1 2 3; do
@@ -566,13 +580,6 @@ jobs:
           echo "⏱ Upload cost: ${COST}s"
           echo "- Upload to cloud: ${COST}s" >> $GITHUB_STEP_SUMMARY
 
-      - name: 89-Package only result
-        if: ${{ inputs.package_only == '1' }}
-        run: |
-          jq -n --arg f "${{ steps.package.outputs.package_name }}" --arg p "${{ inputs.remote_dir }}" \
-            '{status:"packaged", file_name:$f, remote_path:$p}' > result.json
-          cat result.json
-
       - name: 90-Upload result
         if: always()
         uses: actions/upload-artifact@v4
@@ -580,17 +587,14 @@ jobs:
           name: result
           path: result.json
 
-
       - name: 95-Validate result.json
         run: |
           if [ ! -f result.json ]; then
             echo "❌ result.json not found"
             exit 1
           fi
-
           STATUS=$(jq -r '.status // "unknown"' result.json)
-
-          if [ "$STATUS" != "success" ] && [ "$STATUS" != "packaged" ]; then
+          if [ "$STATUS" != "success" ]; then
             echo "❌ Failed with status=$STATUS"
             cat result.json
             exit 1
@@ -601,10 +605,6 @@ jobs:
         run: |
           WORKFLOW_END=$(date +%s)
           TOTAL=$((WORKFLOW_END-WORKFLOW_START))
-
           echo "🔥 TOTAL WORKFLOW TIME: ${TOTAL}s"
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### 🔥 Total: ${TOTAL}s" >> $GITHUB_STEP_SUMMARY
-
-
-
