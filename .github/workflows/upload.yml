@@ -63,6 +63,10 @@ run-name: >-
     'unknown'
   }}] ${{ github.event.inputs.local_file || 'upload' }} (${{ github.event.inputs.trace_id }})
 
+concurrency:
+  group: upload-cloud-${{ inputs.channel }}-${{ inputs.package_only }}
+  cancel-in-progress: false
+
 jobs:
   upload:
     name: >-
@@ -528,13 +532,23 @@ jobs:
 
           "$BIN" mkdir "$REMOTE" >/dev/null 2>&1 || true
 
-          set +e
-          OUT=$(timeout 1800 "$BIN" upload --retry 3 "$FILE" "$REMOTE" --policy overwrite 2>&1)
-          CODE=$?
-          set -e
-          echo "$OUT"
+          UPLOAD_OK=0
+          for ATTEMPT in 1 2 3; do
+            echo "▶️ 上传尝试 $ATTEMPT/3"
+            set +e
+            OUT=$(timeout 600 "$BIN" upload --retry 1 "$FILE" "$REMOTE" --policy overwrite 2>&1)
+            CODE=$?
+            set -e
+            echo "$OUT"
+            if [ $CODE -eq 0 ] && ! echo "$OUT" | grep -q "上传失败"; then
+              UPLOAD_OK=1
+              break
+            fi
+            echo "⚠️ 第 $ATTEMPT 次上传失败/超时 (code=$CODE)"
+            sleep 5
+          done
 
-          if [ $CODE -ne 0 ] || echo "$OUT" | grep -q "上传失败"; then
+          if [ "$UPLOAD_OK" != "1" ]; then
             echo "❌ 上传失败"
             jq -n --arg f "$(basename "$FILE")" '{status:"failed", message:"upload failed"}' > result.json
             exit 1
