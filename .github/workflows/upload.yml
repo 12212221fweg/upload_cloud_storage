@@ -234,7 +234,10 @@ jobs:
               ;;
           esac
 
-          if [ -n "$DL" ] && [ "$DL" != "null" ]; then`n            DL=$(echo "$DL" | sed 's#https://civitai.com#https://civitai.red#' )`n          fi`n          if [ -z "$DL" ] || [ "$DL" = "null" ]; then
+          if [ -n "$DL" ] && [ "$DL" != "null" ]; then
+            DL=$(echo "$DL" | sed 's#https://civitai.com#https://civitai.red#')
+          fi
+          if [ -z "$DL" ] || [ "$DL" = "null" ]; then
             echo "❌ 无法解析下载地址: $URL"
             exit 1
           fi
@@ -426,6 +429,7 @@ jobs:
             IDX=$((IDX+1))
             case "$PU" in *.mp4*) PEXT="mp4";; *) PEXT="jpg";; esac
             PNAME=$(printf "预览_%02d.%s" "$IDX" "$PEXT")
+            PU=$(echo "$PU" | sed 's#https://civitai.com#https://civitai.red#')
             if curl -fsSL "${AUTH[@]}" -o "$PKG/$PNAME" "$PU"; then
               PREVIEW_NAMES+=("$PNAME")
             else
