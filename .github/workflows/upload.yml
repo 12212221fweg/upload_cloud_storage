@@ -409,12 +409,19 @@ jobs:
             '{status:"packaged", file_name:$f, remote_path:$p}' > result.json
           cat result.json
 
-      - name: 90-Upload prepare result
+      - name: 90-Publish prepare result
         if: ${{ inputs.package_only == '1' && always() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: result
-          path: result.json
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRACE: ${{ inputs.trace_id }}
+        run: |
+          if [ -f result.json ]; then
+            gh release view cfr-results --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+              gh release create cfr-results --repo "$GITHUB_REPOSITORY" --title "CFR results" --notes "CloudFileRelay result files" --prerelease || true
+            cp result.json "result_${TRACE}.json"
+            gh release upload cfr-results "result_${TRACE}.json" --repo "$GITHUB_REPOSITORY" --clobber
+          fi
 
       - name: 95-Validate prepare result
         if: ${{ inputs.package_only == '1' }}
@@ -593,12 +600,19 @@ jobs:
           echo "⏱ Upload cost: ${COST}s"
           echo "- Upload to cloud: ${COST}s" >> $GITHUB_STEP_SUMMARY
 
-      - name: 90-Upload result
+      - name: 90-Publish result
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: result
-          path: result.json
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRACE: ${{ inputs.trace_id }}
+        run: |
+          if [ -f result.json ]; then
+            gh release view cfr-results --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+              gh release create cfr-results --repo "$GITHUB_REPOSITORY" --title "CFR results" --notes "CloudFileRelay result files" --prerelease || true
+            cp result.json "result_${TRACE}.json"
+            gh release upload cfr-results "result_${TRACE}.json" --repo "$GITHUB_REPOSITORY" --clobber
+          fi
 
       - name: 95-Validate result.json
         run: |
