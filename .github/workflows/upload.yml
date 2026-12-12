@@ -64,7 +64,7 @@ run-name: >-
   }}] ${{ github.event.inputs.local_file || 'upload' }} (${{ github.event.inputs.trace_id }})
 
 concurrency:
-  group: upload-cloud-${{ inputs.channel }}-${{ inputs.package_only }}
+  group: upload-cloud-${{ inputs.channel }}-${{ inputs.package_only }}-${{ inputs.trace_id }}
   cancel-in-progress: false
 
 jobs:
