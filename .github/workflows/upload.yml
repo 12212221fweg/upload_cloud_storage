@@ -536,7 +536,7 @@ jobs:
           for ATTEMPT in 1 2 3; do
             echo "▶️ 上传尝试 $ATTEMPT/3"
             set +e
-            OUT=$(timeout 600 "$BIN" upload --retry 1 "$FILE" "$REMOTE" --policy overwrite 2>&1)
+            OUT=$(timeout 900 "$BIN" upload -p 4 --retry 2 "$FILE" "$REMOTE" --policy overwrite 2>&1)
             CODE=$?
             set -e
             echo "$OUT"
