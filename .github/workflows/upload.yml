@@ -379,17 +379,7 @@ jobs:
           echo "⏱ Package cost: ${COST}s"
           echo "- Package: ${COST}s" >> $GITHUB_STEP_SUMMARY
 
-      - name: 87-Upload package artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: model-package
-          path: ${{ steps.package.outputs.package_path }}
-          compression-level: 0
-          if-no-files-found: error
-
-      - name: 87b-Upload release asset
-        if: ${{ inputs.package_only == '1' }}
-        continue-on-error: true
+      - name: 87-Upload release asset
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -397,10 +387,20 @@ jobs:
             gh release create civitai-batch --repo "$GITHUB_REPOSITORY" --title "C站批量包" --notes "C站模型批量中转包" --prerelease || true
           FILE="${{ steps.package.outputs.package_path }}"
           TRACE="${{ inputs.trace_id }}"
-          TMP="pkg_${TRACE}.zip"
-          cp "$FILE" "$TMP"
-          gh release upload civitai-batch "$TMP" --repo "$GITHUB_REPOSITORY" --clobber
-          rm -f "$TMP"
+          ASSET="pkg_${TRACE}.zip"
+          rm -f "pkg_${TRACE}.zip.part"*
+          SIZE=$(stat -c%s "$FILE")
+          if [ "$SIZE" -gt 1900000000 ]; then
+            echo "包大于 1.9GB，切片后上传"
+            split -b 1900000000 -d -a 2 "$FILE" "pkg_${TRACE}.zip.part"
+            for PART in pkg_${TRACE}.zip.part*; do
+              gh release upload civitai-batch "$PART" --repo "$GITHUB_REPOSITORY" --clobber
+            done
+          else
+            cp "$FILE" "$ASSET"
+            gh release upload civitai-batch "$ASSET" --repo "$GITHUB_REPOSITORY" --clobber
+            rm -f "$ASSET"
+          fi
 
       - name: 89-Package only result
         if: ${{ inputs.package_only == '1' }}
@@ -477,21 +477,34 @@ jobs:
           chmod +x "$BIN"
           "$BIN" --version || true
 
-      - name: 80-Download package artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: model-package
-          path: pkg
+      - name: 80-Download release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRACE: ${{ inputs.trace_id }}
+        run: |
+          mkdir -p pkg
+          gh release download civitai-batch --repo "$GITHUB_REPOSITORY" --pattern "pkg_${TRACE}.zip*" --dir pkg
+          ls -lh pkg
 
       - name: 81-Show package
+        env:
+          TRACE: ${{ inputs.trace_id }}
         run: |
-          find pkg -maxdepth 1 -type f -printf '%f %s bytes\n'
-          PKG=$(find pkg -maxdepth 1 -type f -name '*.zip' | head -n1)
-          if [ -z "$PKG" ]; then
-            echo "❌ 未找到打包文件"
-            exit 1
+          PARTS=$(ls pkg/pkg_${TRACE}.zip.part* 2>/dev/null | sort || true)
+          if [ -n "$PARTS" ]; then
+            echo "合并分片："
+            echo "$PARTS"
+            cat $PARTS > package.zip
+          else
+            SINGLE=$(find pkg -maxdepth 1 -type f -name 'pkg_*.zip' | head -n1)
+            if [ -z "$SINGLE" ]; then
+              echo "❌ 未找到打包文件"
+              exit 1
+            fi
+            cp "$SINGLE" package.zip
           fi
-          echo "PACKAGE_PATH=$PWD/$PKG" >> $GITHUB_ENV
+          ls -lh package.zip
+          echo "PACKAGE_PATH=$PWD/package.zip" >> $GITHUB_ENV
 
       - name: 88-Upload to cloud
         id: upload
@@ -599,6 +612,20 @@ jobs:
             cat result.json
             exit 1
           fi
+
+      - name: 96-Cleanup release asset
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRACE: ${{ inputs.trace_id }}
+        run: |
+          REL_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/civitai-batch" --jq .id)
+          gh api "repos/$GITHUB_REPOSITORY/releases/$REL_ID/assets" --paginate --jq '.[] | [.id,.name] | @tsv' |
+          while IFS=$'\t' read -r ID NAME; do
+            case "$NAME" in
+              "pkg_${TRACE}.zip"*) gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$ID" >/dev/null || true ;;
+            esac
+          done
 
       - name: 100-Print total workflow time
         if: always()
