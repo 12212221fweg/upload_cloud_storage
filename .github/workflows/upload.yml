@@ -519,6 +519,8 @@ jobs:
           COOKIE_BAIDU: ${{ vars.COOKIE_BAIDU || secrets.COOKIE_BAIDU || '' }}
           PDIR_FID: ${{ vars.PDIR_FID || secrets.PDIR_FID || '' }}
           INPUT_REMOTE_DIR: ${{ inputs.remote_dir }}
+          INPUT_LOCAL_FILE: ${{ inputs.local_file }}
+          TRACE: ${{ inputs.trace_id }}
           CHANNEL: ${{ inputs.channel }}
         run: |
           STEP_START=$(date +%s)
@@ -542,6 +544,19 @@ jobs:
           "$BIN" who || true
 
           FILE="$PACKAGE_PATH"
+          # 上传文件名不能固定为 package.zip，否则同一目录的多个版本会互相覆盖。
+          DESIRED_NAME="$INPUT_LOCAL_FILE"
+          DESIRED_NAME=$(printf '%s' "$DESIRED_NAME" | sed 's#.*/##' | tr '/\\:*?"<>|' '_________')
+          DESIRED_NAME=$(printf '%s' "$DESIRED_NAME" | sed -E 's/\.(safetensors|ckpt|pt|bin)$//I')
+          DESIRED_NAME=$(printf '%s' "$DESIRED_NAME" | sed -E 's/\.zip$//I')
+          if [ -z "$DESIRED_NAME" ] || [ "$DESIRED_NAME" = "package" ] || [ "$DESIRED_NAME" = "upload" ]; then
+            DESIRED_NAME="pkg_${TRACE}"
+          fi
+          DESIRED_NAME="${DESIRED_NAME}.zip"
+          DESIRED_NAME=$(printf '%s' "$DESIRED_NAME" | cut -c1-140)
+          UPLOAD_FILE="$PWD/$DESIRED_NAME"
+          cp -f "$FILE" "$UPLOAD_FILE"
+          echo "Upload as: $DESIRED_NAME"
           REMOTE="/C站转存/"
           if [ -n "$INPUT_REMOTE_DIR" ]; then
             REMOTE="$INPUT_REMOTE_DIR"
@@ -574,7 +589,7 @@ jobs:
           for ATTEMPT in 1 2 3; do
             echo "▶️ 上传尝试 $ATTEMPT/3"
             set +e
-            OUT=$(timeout 300 "$BIN" upload -p 1 --retry 2 "$FILE" "$REMOTE" --policy overwrite 2>&1)
+            OUT=$(timeout 300 "$BIN" upload -p 1 --retry 2 "$UPLOAD_FILE" "$REMOTE" --policy overwrite 2>&1)
             CODE=$?
             set -e
             echo "$OUT"
@@ -588,11 +603,11 @@ jobs:
 
           if [ "$UPLOAD_OK" != "1" ]; then
             echo "❌ 上传失败"
-            jq -n --arg f "$(basename "$FILE")" '{status:"failed", message:"upload failed"}' > result.json
+            jq -n --arg f "$(basename "$UPLOAD_FILE")" '{status:"failed", message:"upload failed"}' > result.json
             exit 1
           fi
 
-          jq -n --arg f "$(basename "$FILE")" --arg p "$REMOTE" --arg fid "$PDIR_FID" \
+          jq -n --arg f "$(basename "$UPLOAD_FILE")" --arg p "$REMOTE" --arg fid "$PDIR_FID" \
             '{status:"success", share_url:"https://pan.baidu.com/disk/main#/index?category=all&path=%2FC%E7%AB%99%E8%BD%AC%E5%AD%98", file_name:$f, remote_path:$p, pdir_fid:$fid}' > result.json
 
           STEP_END=$(date +%s)
