@@ -234,7 +234,7 @@ jobs:
               ;;
           esac
 
-          if [ -z "$DL" ] || [ "$DL" = "null" ]; then
+          if [ -n "$DL" ] && [ "$DL" != "null" ]; then`n            DL=$(echo "$DL" | sed 's#https://civitai.com#https://civitai.red#' )`n          fi`n          if [ -z "$DL" ] || [ "$DL" = "null" ]; then
             echo "❌ 无法解析下载地址: $URL"
             exit 1
           fi
