@@ -596,7 +596,7 @@ jobs:
           for ATTEMPT in 1 2 3; do
             echo "▶️ 上传尝试 $ATTEMPT/3"
             set +e
-            OUT=$(timeout 300 "$BIN" upload -p 4 --retry 2 "$UPLOAD_FILE" "$REMOTE" --policy overwrite 2>&1)
+            OUT=$(timeout 600 "$BIN" upload -p 4 --retry 2 "$UPLOAD_FILE" "$REMOTE" --policy overwrite 2>&1)
             CODE=$?
             set -e
             echo "$OUT"
@@ -614,8 +614,33 @@ jobs:
             exit 1
           fi
 
-          jq -n --arg f "$(basename "$UPLOAD_FILE")" --arg p "$REMOTE" --arg fid "$PDIR_FID" \
-            '{status:"success", share_url:"https://pan.baidu.com/disk/main#/index?category=all&path=%2FC%E7%AB%99%E8%BD%AC%E5%AD%98", file_name:$f, remote_path:$p, pdir_fid:$fid}' > result.json
+          EXPECTED_SIZE=$(stat -c%s "$UPLOAD_FILE")
+          VERIFIED=0
+          FSIZE=""
+          for VTRY in 1 2 3 4 5; do
+            VLIST=$(curl -sS -G 'https://pan.baidu.com/api/list' \
+              --data-urlencode "dir=$REMOTE_CHECK" \
+              --data 'web=1' --data 'page=1' --data 'num=1000' \
+              --data 'channel=chunlei' --data 'app_id=250528' --data 'clienttype=0' \
+              -H "Cookie: $COOKIE_BAIDU" || true)
+            FSIZE=$(echo "$VLIST" | jq -r --arg n "$(basename "$UPLOAD_FILE")" '[.list[]? | select(.server_filename==$n) | .size] | first // empty')
+            if [ "$FSIZE" = "$EXPECTED_SIZE" ]; then
+              VERIFIED=1
+              break
+            fi
+            echo "⏳ 上传后校验第 $VTRY/5 次：期望 $EXPECTED_SIZE 字节，网盘返回 ${FSIZE:-无此文件}"
+            sleep 4
+          done
+          if [ "$VERIFIED" != "1" ]; then
+            echo "❌ 上传后校验失败：网盘文件不存在或大小不一致"
+            jq -n --arg f "$(basename "$UPLOAD_FILE")" --arg p "$REMOTE" --arg expected "$EXPECTED_SIZE" --arg got "${FSIZE:-}" \
+              '{status:"failed", message:"upload verify failed", file_name:$f, remote_path:$p, expected_size:$expected, remote_size:$got}' > result.json
+            exit 1
+          fi
+          echo "✅ 上传后校验通过：$EXPECTED_SIZE 字节"
+
+          jq -n --arg f "$(basename "$UPLOAD_FILE")" --arg p "$REMOTE" --arg fid "$PDIR_FID" --argjson bytes "$EXPECTED_SIZE" \
+            '{status:"success", verified:true, size_bytes:$bytes, share_url:"https://pan.baidu.com/disk/main#/index?category=all&path=%2FC%E7%AB%99%E8%BD%AC%E5%AD%98", file_name:$f, remote_path:$p, pdir_fid:$fid}' > result.json
 
           STEP_END=$(date +%s)
           COST=$((STEP_END-STEP_START))
