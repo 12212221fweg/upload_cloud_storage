@@ -489,9 +489,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TRACE: ${{ inputs.trace_id }}
         run: |
-          rm -rf pkg
-          mkdir -p pkg
-          gh release download civitai-batch --repo "$GITHUB_REPOSITORY" --pattern "pkg_${TRACE}.zip*" --dir pkg
+          OK=0
+          for i in 1 2 3 4 5; do
+            rm -rf pkg
+            mkdir -p pkg
+            echo "下载发布包 第 $i/5 次"
+            if gh release download civitai-batch --repo "$GITHUB_REPOSITORY" --pattern "pkg_${TRACE}.zip*" --dir pkg; then OK=1; break; fi
+            sleep 8
+          done
+          if [ "$OK" != "1" ]; then echo "❌ 下载发布包失败"; exit 1; fi
           ls -lh pkg
 
       - name: 81-Show package
@@ -505,8 +511,8 @@ jobs:
             cat $PARTS > package.zip
           else
             SINGLE="pkg/pkg_${TRACE}.zip"
-            if [ -z "$SINGLE" ]; then
-              echo "❌ 未找到打包文件"
+            if [ ! -f "$SINGLE" ]; then
+              echo "❌ 未找到本次打包文件: $SINGLE"
               exit 1
             fi
             cp "$SINGLE" package.zip
