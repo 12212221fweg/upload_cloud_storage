@@ -396,8 +396,9 @@ jobs:
             for PART in pkg_${TRACE}.zip.part*; do
               gh release upload civitai-batch "$PART" --repo "$GITHUB_REPOSITORY" --clobber
             done
+            rm -f pkg_${TRACE}.zip.part* "$FILE"
           else
-            cp "$FILE" "$ASSET"
+            if [ "$FILE" != "$ASSET" ]; then mv "$FILE" "$ASSET"; fi
             gh release upload civitai-batch "$ASSET" --repo "$GITHUB_REPOSITORY" --clobber
             rm -f "$ASSET"
           fi
@@ -515,7 +516,7 @@ jobs:
               echo "❌ 未找到本次打包文件: $SINGLE"
               exit 1
             fi
-            cp "$SINGLE" package.zip
+            mv "$SINGLE" package.zip
           fi
           ls -lh package.zip
           echo "PACKAGE_PATH=$PWD/package.zip" >> $GITHUB_ENV
@@ -562,7 +563,9 @@ jobs:
           DESIRED_NAME="${DESIRED_NAME}.zip"
           DESIRED_NAME=$(printf '%s' "$DESIRED_NAME" | cut -c1-140)
           UPLOAD_FILE="$PWD/$DESIRED_NAME"
-          cp -f "$FILE" "$UPLOAD_FILE"
+          if [ "$FILE" != "$UPLOAD_FILE" ]; then
+            mv -f "$FILE" "$UPLOAD_FILE"
+          fi
           echo "Upload as: $DESIRED_NAME"
           REMOTE="/C站转存/新转存/"
           if [ -n "$INPUT_REMOTE_DIR" ]; then
@@ -592,11 +595,36 @@ jobs:
             fi
           fi
 
+          FILE_SIZE=$(stat -c%s "$UPLOAD_FILE")
+          UPLOAD_TIMEOUT=600
+          HEAVY_LOCKED=0
+          if [ "$FILE_SIZE" -gt 2000000000 ]; then
+            UPLOAD_TIMEOUT=1800
+            echo "📦 检测到大文件（${FILE_SIZE} 字节），等待大文件上传槽位（最多 3 路并行）..."
+            while [ "$HEAVY_LOCKED" != "1" ]; do
+              for SLOT in 1 2 3; do
+                exec 9>"/tmp/cfr_heavy_slot_${SLOT}.lock"
+                if flock -n 9 2>/dev/null; then
+                  HEAVY_LOCKED=1
+                  echo "✅ 已获取大文件上传槽位 $SLOT"
+                  break
+                fi
+                exec 9>&- 2>/dev/null || true
+              done
+              if [ "$HEAVY_LOCKED" != "1" ]; then
+                echo "⏳ 大文件上传槽位已满，等待 10 秒..."
+                sleep 10
+              fi
+            done
+            trap 'exec 9>&- 2>/dev/null || true' EXIT
+            echo "⏱ 大文件上传超时：${UPLOAD_TIMEOUT}s"
+          fi
+
           UPLOAD_OK=0
           for ATTEMPT in 1 2 3; do
             echo "▶️ 上传尝试 $ATTEMPT/3"
             set +e
-            OUT=$(timeout 600 "$BIN" upload -p 4 --retry 2 "$UPLOAD_FILE" "$REMOTE" --policy overwrite 2>&1)
+            OUT=$(timeout "$UPLOAD_TIMEOUT" "$BIN" upload -p 4 --retry 2 "$UPLOAD_FILE" "$REMOTE" --policy overwrite 2>&1)
             CODE=$?
             set -e
             echo "$OUT"
