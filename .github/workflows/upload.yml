@@ -661,16 +661,6 @@ jobs:
             gh release upload cfr-results "result_${TRACE}.json" --repo "$GITHUB_REPOSITORY" --clobber
           fi
 
-      - name: 91-Upload result artifact
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: result
-          path: result.json
-          if-no-files-found: ignore
-          retention-days: 3
-
       - name: 95-Validate result.json
         run: |
           if [ ! -f result.json ]; then
