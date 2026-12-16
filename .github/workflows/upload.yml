@@ -489,6 +489,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TRACE: ${{ inputs.trace_id }}
         run: |
+          rm -rf pkg
           mkdir -p pkg
           gh release download civitai-batch --repo "$GITHUB_REPOSITORY" --pattern "pkg_${TRACE}.zip*" --dir pkg
           ls -lh pkg
@@ -503,7 +504,7 @@ jobs:
             echo "$PARTS"
             cat $PARTS > package.zip
           else
-            SINGLE=$(find pkg -maxdepth 1 -type f -name 'pkg_*.zip' | head -n1)
+            SINGLE="pkg/pkg_${TRACE}.zip"
             if [ -z "$SINGLE" ]; then
               echo "❌ 未找到打包文件"
               exit 1
@@ -557,7 +558,7 @@ jobs:
           UPLOAD_FILE="$PWD/$DESIRED_NAME"
           cp -f "$FILE" "$UPLOAD_FILE"
           echo "Upload as: $DESIRED_NAME"
-          REMOTE="/C站转存/"
+          REMOTE="/C站转存/新转存/"
           if [ -n "$INPUT_REMOTE_DIR" ]; then
             REMOTE="$INPUT_REMOTE_DIR"
             case "$REMOTE" in /*) ;; *) REMOTE="/$REMOTE" ;; esac
