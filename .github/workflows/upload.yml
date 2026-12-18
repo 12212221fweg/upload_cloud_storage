@@ -204,6 +204,20 @@ jobs:
           echo "⏱ Download cost: ${COST}s"
           echo "- Download file: ${COST}s" >> $GITHUB_STEP_SUMMARY
 
+      - name: 61-Publish download failure result
+        if: failure()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRACE: ${{ inputs.trace_id }}
+        run: |
+          if [ -f result.json ]; then
+            gh release view cfr-results-2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+              gh release create cfr-results-2 --repo "$GITHUB_REPOSITORY" --title "CFR results 2" --notes "CloudFileRelay result files" --prerelease || true
+            cp result.json "result_${TRACE}.json"
+            gh release upload cfr-results-2 "result_${TRACE}.json" --repo "$GITHUB_REPOSITORY" --clobber
+          fi
+
       - name: 65-Package model
         id: package
         env:
@@ -429,10 +443,10 @@ jobs:
           TRACE: ${{ inputs.trace_id }}
         run: |
           if [ -f result.json ]; then
-            gh release view cfr-results --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-              gh release create cfr-results --repo "$GITHUB_REPOSITORY" --title "CFR results" --notes "CloudFileRelay result files" --prerelease || true
+            gh release view cfr-results-2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+              gh release create cfr-results-2 --repo "$GITHUB_REPOSITORY" --title "CFR results" --notes "CloudFileRelay result files" --prerelease || true
             cp result.json "result_${TRACE}.json"
-            gh release upload cfr-results "result_${TRACE}.json" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload cfr-results-2 "result_${TRACE}.json" --repo "$GITHUB_REPOSITORY" --clobber
           fi
 
       - name: 95-Validate prepare result
@@ -694,10 +708,10 @@ jobs:
           TRACE: ${{ inputs.trace_id }}
         run: |
           if [ -f result.json ]; then
-            gh release view cfr-results --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-              gh release create cfr-results --repo "$GITHUB_REPOSITORY" --title "CFR results" --notes "CloudFileRelay result files" --prerelease || true
+            gh release view cfr-results-2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+              gh release create cfr-results-2 --repo "$GITHUB_REPOSITORY" --title "CFR results" --notes "CloudFileRelay result files" --prerelease || true
             cp result.json "result_${TRACE}.json"
-            gh release upload cfr-results "result_${TRACE}.json" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload cfr-results-2 "result_${TRACE}.json" --repo "$GITHUB_REPOSITORY" --clobber
           fi
 
       - name: 95-Validate result.json
