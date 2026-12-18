@@ -112,6 +112,7 @@ jobs:
           URL="$INPUT_URL"
           LOCAL="$INPUT_LOCAL"
           NAME=""
+          PAID_ACCESS="null"
 
           AUTH=(-A "Mozilla/5.0")
           if [ -n "$CIVITAI_TOKEN" ]; then
@@ -126,9 +127,11 @@ jobs:
               if [ -n "$VER_ID" ]; then
                 DL=$(echo "$JSON" | jq -r --arg v "$VER_ID" '.modelVersions[] | select((.id|tostring)==$v) | .files[0].downloadUrl' | head -n1)
                 NAME=$(echo "$JSON" | jq -r --arg v "$VER_ID" '.modelVersions[] | select((.id|tostring)==$v) | .files[0].name' | head -n1)
+                PAID_ACCESS=$(echo "$JSON" | jq -r --arg v "$VER_ID" '.modelVersions[] | select((.id|tostring)==$v) | if .paidAccess then (.paidAccess|tojson) else "null" end' | head -n1)
               else
                 DL=$(echo "$JSON" | jq -r '.modelVersions[0].files[0].downloadUrl')
                 NAME=$(echo "$JSON" | jq -r '.modelVersions[0].files[0].name')
+                PAID_ACCESS=$(echo "$JSON" | jq -r '.modelVersions[0] | if .paidAccess then (.paidAccess|tojson) else "null" end')
               fi
               ;;
             *civitai*/api/v1/model-versions/*)
@@ -136,12 +139,14 @@ jobs:
               JSON=$(curl -fsSL "${AUTH[@]}" "https://civitai.red/api/v1/model-versions/$VID")
               DL=$(echo "$JSON" | jq -r '.files[0].downloadUrl')
               NAME=$(echo "$JSON" | jq -r '.files[0].name')
+              PAID_ACCESS=$(echo "$JSON" | jq -r 'if .paidAccess then (.paidAccess|tojson) else "null" end')
               ;;
             *civitai*/api/download/models/*)
               VID=$(echo "$URL" | sed -E 's#.*/api/download/models/([0-9]+).*#\1#')
               FILE_ID=$(echo "$URL" | sed -nE 's#.*fileId=([0-9]+).*#\1#p')
               JSON=$(curl -fsSL "${AUTH[@]}" "https://civitai.red/api/v1/model-versions/$VID" || true)
               if [ -n "$JSON" ]; then
+                PAID_ACCESS=$(echo "$JSON" | jq -r 'if .paidAccess then (.paidAccess|tojson) else "null" end' 2>/dev/null || echo "null")
                 if [ -n "$FILE_ID" ]; then
                   NAME=$(echo "$JSON" | jq -r --arg f "$FILE_ID" '.files[] | select((.id|tostring)==$f) | .name' | head -n1)
                 fi
@@ -182,7 +187,13 @@ jobs:
 
           SIZE=$(stat -c%s "$LOCAL")
           if [ "$SIZE" -lt 1048576 ] && head -c 512 "$LOCAL" | grep -qiE "<html|<!doctype"; then
-            echo "❌ 下载到的是网页而不是文件，链接可能不是模型页: $URL"
+            if [ -n "$PAID_ACCESS" ] && [ "$PAID_ACCESS" != "null" ]; then
+              echo "❌ 该模型版本为 Civitai 付费/受限模型（paidAccess=$PAID_ACCESS），当前账号无下载权限，需先在 C 站购买/获得访问权限: $URL"
+              printf '{"status":"failed","message":"该模型版本为 Civitai 付费/受限下载，当前账号无下载权限，需先在 C 站购买/获得访问权限"}\n' > result.json
+            else
+              echo "❌ 下载到的是网页而不是文件，链接可能不是模型页: $URL"
+              printf '{"status":"failed","message":"下载到的是网页而不是文件，链接可能不是模型页或当前账号无下载权限"}\n' > result.json
+            fi
             exit 1
           fi
           echo "download_path=$PWD/$LOCAL" >> $GITHUB_OUTPUT
