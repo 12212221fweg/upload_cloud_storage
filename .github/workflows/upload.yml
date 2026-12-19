@@ -592,7 +592,7 @@ jobs:
             mv -f "$FILE" "$UPLOAD_FILE"
           fi
           echo "Upload as: $DESIRED_NAME"
-          REMOTE="/C站转存/新转存/"
+          REMOTE="/新转存2/"
           if [ -n "$INPUT_REMOTE_DIR" ]; then
             REMOTE="$INPUT_REMOTE_DIR"
             case "$REMOTE" in /*) ;; *) REMOTE="/$REMOTE" ;; esac
