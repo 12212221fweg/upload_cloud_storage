@@ -495,10 +495,18 @@ jobs:
         run: |
           STEP_START=$(date +%s)
           echo "▶️ START Download binaries"
-          curl -fsSL -o baidupcs.zip \
-            https://github.com/qjfoidnh/BaiduPCS-Go/releases/download/v4.0.2/BaiduPCS-Go-v4.0.2-linux-amd64.zip
-          unzip -oq baidupcs.zip -d tools
-          chmod +x tools/BaiduPCS-Go-*/BaiduPCS-Go
+          CACHE_DIR="/home/user/tools/BaiduPCS-Go-v4.0.2-linux-amd64"
+          mkdir -p tools
+          rm -rf tools/BaiduPCS-Go-v4.0.2-linux-amd64
+          if [ -x "$CACHE_DIR/BaiduPCS-Go" ]; then
+            ln -s "$CACHE_DIR" tools/BaiduPCS-Go-v4.0.2-linux-amd64
+            echo "✅ Using cached BaiduPCS-Go from $CACHE_DIR"
+          else
+            curl -fsSL -o baidupcs.zip \
+              https://github.com/qjfoidnh/BaiduPCS-Go/releases/download/v4.0.2/BaiduPCS-Go-v4.0.2-linux-amd64.zip
+            unzip -oq baidupcs.zip -d tools
+            chmod +x tools/BaiduPCS-Go-*/BaiduPCS-Go
+          fi
           ls -lh tools
           STEP_END=$(date +%s)
           COST=$((STEP_END-STEP_START))
