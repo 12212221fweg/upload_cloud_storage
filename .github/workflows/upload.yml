@@ -113,17 +113,91 @@ jobs:
           LOCAL="$INPUT_LOCAL"
           NAME=""
           PAID_ACCESS="null"
+          META_DIR="${RUNNER_TEMP:-/tmp}/civitai_meta"
+          mkdir -p "$META_DIR"
 
           AUTH=(-A "Mozilla/5.0")
           if [ -n "$CIVITAI_TOKEN" ]; then
             AUTH=(-A "Mozilla/5.0" -H "Authorization: Bearer $CIVITAI_TOKEN")
           fi
 
+          # 错峰启动：避免同批 24 个 prepare 在同一秒集中打到 C 站。
+          case "$URL" in
+            *civitai*)
+              TRACE_ID="${{ inputs.trace_id }}"
+              JITTER=$(( $(printf '%s' "$TRACE_ID" | cksum | awk '{print $1}') % 20 ))
+              if [ "$JITTER" -gt 0 ]; then
+                echo "⏳ Civitai 请求错峰 ${JITTER}s"
+                sleep "$JITTER"
+              fi
+              ;;
+          esac
+
+          retry_delay() {
+            local HDRS="$1" ATTEMPT="$2" DELAY=""
+            if [ -s "$HDRS" ]; then
+              DELAY=$(awk 'BEGIN{IGNORECASE=1} /^retry-after:/ {gsub("\r","",$2); print $2; exit}' "$HDRS" 2>/dev/null | tr -d '\r')
+            fi
+            if ! printf '%s' "$DELAY" | grep -qE '^[0-9]+$'; then
+              DELAY=$((2 ** ATTEMPT))
+            fi
+            [ "$DELAY" -gt 60 ] && DELAY=60
+            echo $((DELAY + RANDOM % 4 + 1))
+          }
+
+          api_get_json() {
+            local URL="$1" OUT="$2" ATTEMPT=1 CODE DELAY
+            rm -f "$OUT" "${OUT}.headers"
+            while [ "$ATTEMPT" -le 6 ]; do
+              CODE=$(curl -sS -L --connect-timeout 15 --max-time 90 "${AUTH[@]}" \
+                -H "Accept: application/json" -D "${OUT}.headers" -o "$OUT" -w '%{http_code}' "$URL" || true)
+              [ -z "$CODE" ] && CODE="000"
+              if [ "$CODE" = "200" ] && jq -e . "$OUT" >/dev/null 2>&1; then
+                rm -f "${OUT}.headers"
+                return 0
+              fi
+              case "$CODE" in 404|410) rm -f "$OUT" "${OUT}.headers"; return 1 ;; esac
+              DELAY=$(retry_delay "${OUT}.headers" "$ATTEMPT")
+              echo "⚠️ C站接口异常 HTTP $CODE，${DELAY}s 后重试 ($ATTEMPT/6): $URL"
+              rm -f "$OUT" "${OUT}.headers"
+              [ "$ATTEMPT" -lt 6 ] && sleep "$DELAY"
+              ATTEMPT=$((ATTEMPT+1))
+            done
+            return 1
+          }
+
+          download_civitai_file() {
+            local URL="$1" OUT="$2" ATTEMPT=1 CODE DELAY TMP="${2}.part"
+            while [ "$ATTEMPT" -le 6 ]; do
+              rm -f "$TMP" "${TMP}.headers"
+              CODE=$(curl -sS -L --connect-timeout 20 --max-time 1800 "${AUTH[@]}" \
+                -D "${TMP}.headers" -o "$TMP" -w '%{http_code}' "$URL" || true)
+              [ -z "$CODE" ] && CODE="000"
+              if [ "$CODE" = "200" ] && [ -s "$TMP" ]; then
+                mv -f "$TMP" "$OUT"
+                rm -f "${TMP}.headers"
+                return 0
+              fi
+              case "$CODE" in 404|410) rm -f "$TMP" "${TMP}.headers"; return 1 ;; esac
+              DELAY=$(retry_delay "${TMP}.headers" "$ATTEMPT")
+              echo "⚠️ C站文件请求异常 HTTP $CODE，${DELAY}s 后重试 ($ATTEMPT/6)"
+              rm -f "$TMP" "${TMP}.headers"
+              [ "$ATTEMPT" -lt 6 ] && sleep "$DELAY"
+              ATTEMPT=$((ATTEMPT+1))
+            done
+            return 1
+          }
+
           case "$URL" in
             *civitai*/models/*)
               MODEL_ID=$(echo "$URL" | sed -E 's#.*/models/([0-9]+).*#\1#')
               VER_ID=$(echo "$URL" | sed -nE 's#.*modelVersionId=([0-9]+).*#\1#p')
-              JSON=$(curl -fsSL "${AUTH[@]}" "https://civitai.red/api/v1/models/$MODEL_ID")
+              if ! api_get_json "https://civitai.red/api/v1/models/$MODEL_ID" "$META_DIR/model.json"; then
+                echo "❌ C站模型接口请求失败（已重试 6 次）: $URL"
+                printf '{"status":"failed","message":"Civitai 接口请求受限或超时，已重试 6 次仍失败"}\n' > result.json
+                exit 1
+              fi
+              JSON=$(cat "$META_DIR/model.json")
               if [ -n "$VER_ID" ]; then
                 DL=$(echo "$JSON" | jq -r --arg v "$VER_ID" '.modelVersions[] | select((.id|tostring)==$v) | .files[0].downloadUrl' | head -n1)
                 NAME=$(echo "$JSON" | jq -r --arg v "$VER_ID" '.modelVersions[] | select((.id|tostring)==$v) | .files[0].name' | head -n1)
@@ -136,7 +210,12 @@ jobs:
               ;;
             *civitai*/api/v1/model-versions/*)
               VID=$(echo "$URL" | sed -E 's#.*model-versions/([0-9]+).*#\1#')
-              JSON=$(curl -fsSL "${AUTH[@]}" "https://civitai.red/api/v1/model-versions/$VID")
+              if ! api_get_json "https://civitai.red/api/v1/model-versions/$VID" "$META_DIR/version.json"; then
+                echo "❌ C站版本接口请求失败（已重试 6 次）: $URL"
+                printf '{"status":"failed","message":"Civitai 接口请求受限或超时，已重试 6 次仍失败"}\n' > result.json
+                exit 1
+              fi
+              JSON=$(cat "$META_DIR/version.json")
               DL=$(echo "$JSON" | jq -r '.files[0].downloadUrl')
               NAME=$(echo "$JSON" | jq -r '.files[0].name')
               PAID_ACCESS=$(echo "$JSON" | jq -r 'if .paidAccess then (.paidAccess|tojson) else "null" end')
@@ -144,7 +223,10 @@ jobs:
             *civitai*/api/download/models/*)
               VID=$(echo "$URL" | sed -E 's#.*/api/download/models/([0-9]+).*#\1#')
               FILE_ID=$(echo "$URL" | sed -nE 's#.*fileId=([0-9]+).*#\1#p')
-              JSON=$(curl -fsSL "${AUTH[@]}" "https://civitai.red/api/v1/model-versions/$VID" || true)
+              JSON=""
+              if api_get_json "https://civitai.red/api/v1/model-versions/$VID" "$META_DIR/version.json"; then
+                JSON=$(cat "$META_DIR/version.json")
+              fi
               if [ -n "$JSON" ]; then
                 PAID_ACCESS=$(echo "$JSON" | jq -r 'if .paidAccess then (.paidAccess|tojson) else "null" end' 2>/dev/null || echo "null")
                 if [ -n "$FILE_ID" ]; then
@@ -182,7 +264,11 @@ jobs:
           LOCAL=$(basename "$LOCAL")
 
           echo "Downloading: $DL -> $LOCAL"
-          curl -fL --retry 3 --retry-delay 5 "${AUTH[@]}" -o "$LOCAL" "$DL"
+          if ! download_civitai_file "$DL" "$LOCAL"; then
+            echo "❌ C站文件下载失败（已重试 6 次）: $URL"
+            printf '{"status":"failed","message":"Civitai 文件下载受限或超时，已重试 6 次仍失败"}\n' > result.json
+            exit 1
+          fi
           ls -lh "$LOCAL"
 
           SIZE=$(stat -c%s "$LOCAL")
@@ -249,29 +335,67 @@ jobs:
             AUTH=(-A "Mozilla/5.0" -H "Authorization: Bearer $CIVITAI_TOKEN")
           fi
 
+          retry_delay() {
+            local HDRS="$1" ATTEMPT="$2" DELAY=""
+            if [ -s "$HDRS" ]; then
+              DELAY=$(awk 'BEGIN{IGNORECASE=1} /^retry-after:/ {gsub("\r","",$2); print $2; exit}' "$HDRS" 2>/dev/null | tr -d '\r')
+            fi
+            if ! printf '%s' "$DELAY" | grep -qE '^[0-9]+$'; then
+              DELAY=$((2 ** ATTEMPT))
+            fi
+            [ "$DELAY" -gt 60 ] && DELAY=60
+            echo $((DELAY + RANDOM % 4 + 1))
+          }
+
+          api_get_json() {
+            local URL="$1" OUT="$2" ATTEMPT=1 CODE DELAY
+            rm -f "$OUT" "${OUT}.headers"
+            while [ "$ATTEMPT" -le 4 ]; do
+              CODE=$(curl -sS -L --connect-timeout 15 --max-time 90 "${AUTH[@]}" \
+                -H "Accept: application/json" -D "${OUT}.headers" -o "$OUT" -w '%{http_code}' "$URL" || true)
+              [ -z "$CODE" ] && CODE="000"
+              if [ "$CODE" = "200" ] && jq -e . "$OUT" >/dev/null 2>&1; then
+                rm -f "${OUT}.headers"
+                return 0
+              fi
+              case "$CODE" in 404|410) rm -f "$OUT" "${OUT}.headers"; return 1 ;; esac
+              DELAY=$(retry_delay "${OUT}.headers" "$ATTEMPT")
+              echo "⚠️ C站元数据接口异常 HTTP $CODE，${DELAY}s 后重试 ($ATTEMPT/4): $URL"
+              rm -f "$OUT" "${OUT}.headers"
+              [ "$ATTEMPT" -lt 4 ] && sleep "$DELAY"
+              ATTEMPT=$((ATTEMPT+1))
+            done
+            return 1
+          }
+
+          META_DIR="${RUNNER_TEMP:-/tmp}/civitai_meta"
           MODEL_ID=$(echo "$INPUT_URL" | sed -nE 's#.*/models/([0-9]+).*#\1#p')
           VID=$(echo "$INPUT_URL" | sed -nE 's#.*modelVersionId=([0-9]+).*#\1#p')
           if [ -z "$VID" ]; then VID=$(echo "$INPUT_URL" | sed -nE 's#.*model-versions/([0-9]+).*#\1#p'); fi
           if [ -z "$VID" ]; then VID=$(echo "$INPUT_URL" | sed -nE 's#.*/api/download/models/([0-9]+).*#\1#p'); fi
 
-          MJ=""
-          if [ -n "$MODEL_ID" ]; then
-            MJ=$(curl -fsSL "${AUTH[@]}" "https://civitai.red/api/v1/models/$MODEL_ID" || true)
+          MJ=""; VJ=""
+          [ -s "$META_DIR/model.json" ] && MJ=$(cat "$META_DIR/model.json")
+          [ -s "$META_DIR/version.json" ] && VJ=$(cat "$META_DIR/version.json")
+
+          if [ -z "$MODEL_ID" ] && [ -n "$VID" ] && [ -z "$VJ" ]; then
+            if api_get_json "https://civitai.red/api/v1/model-versions/$VID" "$META_DIR/version.json"; then VJ=$(cat "$META_DIR/version.json"); fi
           fi
-          if [ -z "$MODEL_ID" ] && [ -n "$VID" ]; then
-            VJ0=$(curl -fsSL "${AUTH[@]}" "https://civitai.red/api/v1/model-versions/$VID" || true)
-            MODEL_ID=$(echo "$VJ0" | jq -r '.modelId // empty' 2>/dev/null)
-            if [ -n "$MODEL_ID" ]; then
-              MJ=$(curl -fsSL "${AUTH[@]}" "https://civitai.red/api/v1/models/$MODEL_ID" || true)
-            fi
+          if [ -z "$MODEL_ID" ] && [ -n "$VJ" ]; then
+            MODEL_ID=$(echo "$VJ" | jq -r '.modelId // empty' 2>/dev/null)
           fi
           if [ -z "$VID" ] && [ -n "$MJ" ]; then
             VID=$(echo "$MJ" | jq -r '.modelVersions[0].id // empty' 2>/dev/null)
           fi
-
-          VJ=""
-          if [ -n "$VID" ]; then
-            VJ=$(curl -fsSL "${AUTH[@]}" "https://civitai.red/api/v1/model-versions/$VID" || true)
+          # 优先复用下载步骤拿到的 JSON，避免每个任务重复查询 C 站接口。
+          if [ -n "$MJ" ] && [ -n "$VID" ] && [ -z "$VJ" ]; then
+            VJ=$(echo "$MJ" | jq -c --arg v "$VID" '.modelVersions[]? | select((.id|tostring)==$v)' | head -n1)
+          fi
+          if [ -z "$MJ" ] && [ -n "$MODEL_ID" ]; then
+            if api_get_json "https://civitai.red/api/v1/models/$MODEL_ID" "$META_DIR/model.json"; then MJ=$(cat "$META_DIR/model.json"); fi
+          fi
+          if [ -z "$VJ" ] && [ -n "$VID" ]; then
+            if api_get_json "https://civitai.red/api/v1/model-versions/$VID" "$META_DIR/version.json"; then VJ=$(cat "$META_DIR/version.json"); fi
           fi
 
           M_TITLE=""; M_TYPE="LORA"; M_BASE=""; M_VER=""; M_TRIG=""; M_PREVIEW=""; M_PAGE=""
@@ -379,11 +503,12 @@ jobs:
             case "$PU" in *.mp4*) PEXT="mp4";; *) PEXT="jpg";; esac
             PNAME=$(printf "预览_%02d.%s" "$IDX" "$PEXT")
             PU=$(echo "$PU" | sed 's#https://civitai.com#https://civitai.red#')
-            if curl -fsSL "${AUTH[@]}" -o "$PKG/$PNAME" "$PU"; then
+            if curl -fsSL --retry 2 --retry-delay 3 --connect-timeout 15 --max-time 60 "${AUTH[@]}" -o "$PKG/$PNAME" "$PU"; then
               PREVIEW_NAMES+=("$PNAME")
             else
               rm -f "$PKG/$PNAME"
             fi
+            sleep 1
           done
           if [ ${#PREVIEW_NAMES[@]} -gt 0 ]; then
             JOINED=$(IFS='、'; echo "${PREVIEW_NAMES[*]}")
