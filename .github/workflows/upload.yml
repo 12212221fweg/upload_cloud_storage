@@ -199,12 +199,12 @@ jobs:
               fi
               JSON=$(cat "$META_DIR/model.json")
               if [ -n "$VER_ID" ]; then
-                DL=$(echo "$JSON" | jq -r --arg v "$VER_ID" '.modelVersions[] | select((.id|tostring)==$v) | .files[0].downloadUrl' | head -n1)
-                NAME=$(echo "$JSON" | jq -r --arg v "$VER_ID" '.modelVersions[] | select((.id|tostring)==$v) | .files[0].name' | head -n1)
+                DL=$(echo "$JSON" | jq -r --arg v "$VER_ID" 'def mf: ([.files[]? | select(.primary == true)][0] // [.files[]? | select((.type // "" | ascii_downcase | contains("model")))][0] // [.files[]? | select((.name // "" | ascii_downcase | test("\\.(safetensors|ckpt|pt|pth|bin|gguf)$")))][0] // (.files // [])[0] // {}); .modelVersions[] | select((.id|tostring)==$v) | mf | .downloadUrl' | head -n1)
+                NAME=$(echo "$JSON" | jq -r --arg v "$VER_ID" 'def mf: ([.files[]? | select(.primary == true)][0] // [.files[]? | select((.type // "" | ascii_downcase | contains("model")))][0] // [.files[]? | select((.name // "" | ascii_downcase | test("\\.(safetensors|ckpt|pt|pth|bin|gguf)$")))][0] // (.files // [])[0] // {}); .modelVersions[] | select((.id|tostring)==$v) | mf | .name' | head -n1)
                 PAID_ACCESS=$(echo "$JSON" | jq -r --arg v "$VER_ID" '.modelVersions[] | select((.id|tostring)==$v) | if .paidAccess then (.paidAccess|tojson) else "null" end' | head -n1)
               else
-                DL=$(echo "$JSON" | jq -r '.modelVersions[0].files[0].downloadUrl')
-                NAME=$(echo "$JSON" | jq -r '.modelVersions[0].files[0].name')
+                DL=$(echo "$JSON" | jq -r 'def mf: ([.files[]? | select(.primary == true)][0] // [.files[]? | select((.type // "" | ascii_downcase | contains("model")))][0] // [.files[]? | select((.name // "" | ascii_downcase | test("\\.(safetensors|ckpt|pt|pth|bin|gguf)$")))][0] // (.files // [])[0] // {}); .modelVersions[0] | mf | .downloadUrl')
+                NAME=$(echo "$JSON" | jq -r 'def mf: ([.files[]? | select(.primary == true)][0] // [.files[]? | select((.type // "" | ascii_downcase | contains("model")))][0] // [.files[]? | select((.name // "" | ascii_downcase | test("\\.(safetensors|ckpt|pt|pth|bin|gguf)$")))][0] // (.files // [])[0] // {}); .modelVersions[0] | mf | .name')
                 PAID_ACCESS=$(echo "$JSON" | jq -r '.modelVersions[0] | if .paidAccess then (.paidAccess|tojson) else "null" end')
               fi
               ;;
@@ -216,8 +216,8 @@ jobs:
                 exit 1
               fi
               JSON=$(cat "$META_DIR/version.json")
-              DL=$(echo "$JSON" | jq -r '.files[0].downloadUrl')
-              NAME=$(echo "$JSON" | jq -r '.files[0].name')
+              DL=$(echo "$JSON" | jq -r 'def mf: ([.files[]? | select(.primary == true)][0] // [.files[]? | select((.type // "" | ascii_downcase | contains("model")))][0] // [.files[]? | select((.name // "" | ascii_downcase | test("\\.(safetensors|ckpt|pt|pth|bin|gguf)$")))][0] // (.files // [])[0] // {}); mf | .downloadUrl')
+              NAME=$(echo "$JSON" | jq -r 'def mf: ([.files[]? | select(.primary == true)][0] // [.files[]? | select((.type // "" | ascii_downcase | contains("model")))][0] // [.files[]? | select((.name // "" | ascii_downcase | test("\\.(safetensors|ckpt|pt|pth|bin|gguf)$")))][0] // (.files // [])[0] // {}); mf | .name')
               PAID_ACCESS=$(echo "$JSON" | jq -r 'if .paidAccess then (.paidAccess|tojson) else "null" end')
               ;;
             *civitai*/api/download/models/*)
@@ -233,7 +233,7 @@ jobs:
                   NAME=$(echo "$JSON" | jq -r --arg f "$FILE_ID" '.files[] | select((.id|tostring)==$f) | .name' | head -n1)
                 fi
                 if [ -z "$NAME" ] || [ "$NAME" = "null" ]; then
-                  NAME=$(echo "$JSON" | jq -r '.files[0].name // empty')
+                  NAME=$(echo "$JSON" | jq -r 'def mf: ([.files[]? | select(.primary == true)][0] // [.files[]? | select((.type // "" | ascii_downcase | contains("model")))][0] // [.files[]? | select((.name // "" | ascii_downcase | test("\\.(safetensors|ckpt|pt|pth|bin|gguf)$")))][0] // (.files // [])[0] // {}); mf | .name // empty')
                 fi
               fi
               DL="$URL"
@@ -418,8 +418,8 @@ jobs:
             M_TRIG=$(echo "$VJ" | jq -r '(.trainedWords // []) | join(", ")')
             M_VDESC=$(echo "$VJ" | jq -r '.description // empty')
             M_DATE=$(echo "$VJ" | jq -r '.publishedAt // .createdAt // empty' | cut -c1-10)
-            M_SHA=$(echo "$VJ" | jq -r '.files[0].hashes.SHA256 // empty')
-            M_SIZEKB=$(echo "$VJ" | jq -r '.files[0].sizeKB // 0')
+            M_SHA=$(echo "$VJ" | jq -r 'def mf: ([.files[]? | select(.primary == true)][0] // [.files[]? | select((.type // "" | ascii_downcase | contains("model")))][0] // [.files[]? | select((.name // "" | ascii_downcase | test("\\.(safetensors|ckpt|pt|pth|bin|gguf)$")))][0] // (.files // [])[0] // {}); mf | .hashes.SHA256 // empty')
+            M_SIZEKB=$(echo "$VJ" | jq -r 'def mf: ([.files[]? | select(.primary == true)][0] // [.files[]? | select((.type // "" | ascii_downcase | contains("model")))][0] // [.files[]? | select((.name // "" | ascii_downcase | test("\\.(safetensors|ckpt|pt|pth|bin|gguf)$")))][0] // (.files // [])[0] // {}); mf | .sizeKB // 0')
             M_PREVIEW=$(echo "$VJ" | jq -r '([.images[]? | select(.type=="image") | .url] + [.images[]? | .url]) | .[0] // empty')
           fi
           if [ -z "$M_TITLE" ] || [ "$M_TITLE" = "null" ]; then M_TITLE="${NAME%.*}"; fi
