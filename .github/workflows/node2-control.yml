@@ -1,0 +1,37 @@
+name: Node2 Runner Control
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Action to run on node2"
+        required: true
+        default: "status"
+        type: choice
+        options:
+          - status
+          - start
+          - restart
+
+permissions:
+  contents: read
+
+concurrency:
+  group: node2-runner-control
+  cancel-in-progress: false
+
+jobs:
+  control:
+    runs-on: [self-hosted, Linux, X64, node2]
+    timeout-minutes: 5
+    steps:
+      - name: Checkout control script
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: .github/scripts/node2-control.sh
+
+      - name: Run node2 control
+        env:
+          NODE2_ACTION: ${{ inputs.action }}
+        run: bash .github/scripts/node2-control.sh "$NODE2_ACTION"
